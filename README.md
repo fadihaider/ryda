@@ -383,8 +383,9 @@ vercel env add STRAVA_SUBSCRIPTION_ID production # the id it printed; then redep
 `STRAVA_TOKEN_KEY` encrypts the stored Strava tokens. Losing it means
 reconnecting Strava, nothing more.
 
-The webhook must be reachable without a session, so deployment protection has
-to stay off. Every ride route still requires a session.
+Set Deployment Protection to Standard. The production domain stays public, which
+the webhook needs; old deployments do not, and they matter, because each one
+keeps serving the code it was built from against the same database. Every ride route still requires a session.
 
 ---
 

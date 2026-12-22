@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { requireTokenKey } from "./token-box";
 import { nextUtcMidnight, nextWindow, parsePair } from "./rate-limit";
 import {
   STREAM_KEYS,
@@ -63,15 +64,16 @@ export interface TokenResponse {
 }
 
 async function tokenRequest(params: Record<string, string>): Promise<TokenResponse> {
+  requireTokenKey();
   const { clientId, clientSecret } = stravaCredentials();
   const res = await fetch(`${OAUTH}/token`, {
     method: "POST",
     body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, ...params }),
   });
-  // Only a refusal says anything about the grant. An outage must not read as
-  // the rider having revoked access.
+  // 400 refuses the grant; 401 refuses this app's own credentials, which says
+  // nothing about the rider. An outage says nothing about either.
   if (res.status === 400 || res.status === 401) {
-    throw new StravaAuthError(`token request failed (${res.status})`);
+    throw new StravaAuthError(`token request failed (${res.status})`, res.status === 400);
   }
   if (!res.ok) throw new Error(`Strava said ${res.status} for a token request`);
   return (await res.json()) as TokenResponse;
@@ -94,7 +96,11 @@ export async function revoke(accessToken: string): Promise<void> {
 }
 
 export class StravaAuthError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** Strava refused the rider's own token, rather than something of ours. */
+    readonly refusedRider = false,
+  ) {
     super(message);
     this.name = "StravaAuthError";
   }
@@ -167,7 +173,9 @@ export class StravaClient {
     this.noteUsage(res);
 
     if (res.status === 429) throw new RateLimitedError(this.exhaustedUntil ?? nextWindow(new Date()));
-    if (res.status === 401) throw new StravaAuthError("Strava rejected the token (401)");
+    if (res.status === 401) {
+      throw new StravaAuthError("Strava rejected the token (401)", true);
+    }
     if (res.status === 404) throw new NotFoundError(path);
     if (!res.ok) throw new Error(`Strava said ${res.status} for ${path}`);
     return (await res.json()) as T;
@@ -200,7 +208,7 @@ export class StravaClient {
       await this.get("/athlete");
       return false;
     } catch (e) {
-      if (e instanceof StravaAuthError) return true;
+      if (e instanceof StravaAuthError && e.refusedRider) return true;
       throw e;
     }
   }

@@ -497,9 +497,11 @@ export async function handleEvent(event: StravaEvent): Promise<void> {
   const client = new StravaClient(connection);
 
   if (event.object_type === "athlete") {
-    if (event.updates?.authorized === "false" && (await client.isRevoked())) {
-      await forgetConnection(userId);
-    }
+    if (event.updates?.authorized !== "false" || !(await client.isRevoked())) return;
+    // A refresh or a reconnect running alongside this one also kills the token
+    // just tried. Only the tokens still on file count as withdrawn.
+    const now = await getConnection(userId);
+    if (now?.refreshToken === connection.refreshToken) await forgetConnection(userId);
     return;
   }
 

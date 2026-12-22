@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const handleEvent = vi.fn(async () => undefined);
 vi.mock("@/lib/strava/sync", () => ({ handleEvent }));
+vi.mock("@/lib/strava/api", () => ({ RateLimitedError: class extends Error {} }));
 vi.mock("next/server", () => ({ after: (work: () => unknown) => work() }));
 
 const { GET, POST } = await import("./route");
@@ -33,9 +34,10 @@ describe("strava webhook", () => {
       post("wrong", event),
       post("right", { ...event, subscription_id: 43 }),
       post("right", { object_type: "athlete", owner_id: 1 }),
+      post("right", { ...event, subscription_id: [42] }),
       post("right", null),
     ]);
-    expect(answers.map((r) => r.status)).toEqual([404, 404, 404, 404]);
+    expect(answers.map((r) => r.status)).toEqual([404, 404, 404, 404, 404]);
     expect(handleEvent).not.toHaveBeenCalled();
   });
 

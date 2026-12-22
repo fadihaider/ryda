@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { after } from "next/server";
+import { RateLimitedError } from "@/lib/strava/api";
 import { handleEvent, type StravaEvent } from "@/lib/strava/sync";
 
 export const maxDuration = 60;
@@ -54,18 +55,27 @@ export async function POST(request: Request, { params }: Context) {
   } catch {
     return refused();
   }
-  if (!event || !matches(String(event.subscription_id), process.env.STRAVA_SUBSCRIPTION_ID)) {
+  if (
+    !Number.isSafeInteger(event?.subscription_id) ||
+    !matches(String(event!.subscription_id), process.env.STRAVA_SUBSCRIPTION_ID)
+  ) {
     return refused();
   }
 
-  const accepted = event;
+  const accepted = event!;
   after(async () => {
-    try {
-      await handleEvent(accepted);
-    } catch (e) {
-      // The daily job re-lists recent activities, so a failure here delays a
-      // ride by a day at most. Logged so it is visible in the function logs.
-      console.error("strava webhook event failed", accepted, e);
+    // Strava has had its 200 and will not send this again, so a passing outage
+    // is waited out here. A new ride missed anyway arrives with the daily job.
+    for (const wait of [2_000, 10_000, 0]) {
+      try {
+        return await handleEvent(accepted);
+      } catch (e) {
+        if (wait === 0 || e instanceof RateLimitedError) {
+          console.error("strava webhook event failed", accepted, e);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
     }
   });
   return Response.json({ received: true });

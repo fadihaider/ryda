@@ -30,7 +30,7 @@ vi.mock("@/db", async () => {
   return {
     schema,
     db: {
-      select: () => chain([connection]),
+      select: () => chain([{ ...connection }]),
       update: (t: Table) => (writes.push(`update ${getTableName(t)}`), chain([])),
       delete: (t: Table) => (writes.push(`delete ${getTableName(t)}`), chain([])),
       insert: (t: Table) => (writes.push(`insert ${getTableName(t)}`), chain([])),
@@ -72,6 +72,15 @@ describe("handleEvent checks every claim with Strava", () => {
     strava.mockImplementation(() => new Response(null, { status: 401 }));
     await handleEvent(deauthorise);
     expect(writes).toEqual(["delete strava_activities", "delete strava_connections"]);
+  });
+
+  it("does not take a concurrent token refresh for a deauthorisation", async () => {
+    strava.mockImplementation(() => {
+      connection.refreshToken = "rotated by another request";
+      return new Response(null, { status: 401 });
+    });
+    await handleEvent(deauthorise);
+    expect(writes).toEqual([]);
   });
 
   it("does not take an outage for a deauthorisation", async () => {

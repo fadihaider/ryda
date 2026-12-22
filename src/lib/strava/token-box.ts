@@ -21,6 +21,16 @@ function key(): Buffer {
   return bytes;
 }
 
+/**
+ * Throws unless tokens can be stored.
+ *
+ * Call before asking Strava for new ones: issuing a refresh token kills the
+ * old one, so finding out afterwards that it cannot be saved loses the connection.
+ */
+export function requireTokenKey(): void {
+  key();
+}
+
 export function sealToken(token: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key(), iv);
