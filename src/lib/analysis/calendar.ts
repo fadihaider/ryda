@@ -1,3 +1,8 @@
+/** A plain YYYY-MM-DD that is a real date, the only form a caller may supply. */
+export function isCalendarDay(value: string | null): value is string {
+  return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)));
+}
+
 /**
  * Which day is "today" for a rider on a server that lives in UTC.
  *
@@ -18,9 +23,7 @@
  * from being a 500.
  */
 export function localToday(supplied: string | null, knownDates: string[]): string {
-  if (supplied && /^\d{4}-\d{2}-\d{2}$/.test(supplied) && !Number.isNaN(Date.parse(supplied))) {
-    return supplied;
-  }
+  if (isCalendarDay(supplied)) return supplied;
   const utc = new Date().toISOString().slice(0, 10);
   let latest = utc;
   for (const d of knownDates) if (d > latest) latest = d;

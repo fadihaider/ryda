@@ -371,6 +371,7 @@ and the phone together. Sign-in returns the bearer token.
 | `POST /api/strava/disconnect` | revoke tokens; stored rides are kept |
 | `GET,POST /api/strava/webhook/:secret` | Strava's push subscription callback; the secret stands in for a signature, and every claim is checked with Strava |
 | `GET /api/cron/strava` | daily job; `Authorization: Bearer $CRON_SECRET` |
+| `GET /api/export/wall` | the wall display's feed, read-only; `Authorization: Bearer $WALL_EXPORT_KEY` (32+ characters, opens nothing else); `?ride=<id>` for one ride's samples and heart-rate zones |
 
 `/api/summary` exists because a widget is woken by the OS on a budget, cannot
 page through endpoints, and has no room for a spinner. It is also why the
@@ -410,6 +411,13 @@ vercel env add CRON_SECRET production            # openssl rand -hex 16
 # after deploying, once:
 node --env-file=.env.local scripts/strava-subscribe.mjs https://<your-domain>
 vercel env add STRAVA_SUBSCRIPTION_ID production # the id it printed; then redeploy
+```
+
+The wall display reads one route with its own key, and no session is accepted
+there:
+
+```bash
+vercel env add WALL_EXPORT_KEY production        # openssl rand -hex 32
 ```
 
 `STRAVA_TOKEN_KEY` encrypts the stored Strava tokens. Losing it means
