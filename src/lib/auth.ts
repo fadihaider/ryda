@@ -26,8 +26,10 @@ export const auth = betterAuth({
   }),
   emailAndPassword: {
     enabled: true,
-    // No mail provider is wired up yet, so requiring verification would lock
-    // every new account out. Revisit before this is public.
+    // Closed unless the deployment opts in. There is no mail provider, so an
+    // address cannot be verified, and every account shares one Strava quota.
+    // Set ALLOW_SIGN_UP=true to create the first account, then remove it.
+    disableSignUp: process.env.ALLOW_SIGN_UP !== "true",
     requireEmailVerification: false,
     minPasswordLength: 10,
   },

@@ -11,6 +11,7 @@ import { normalise, type FitRecord, type ParsedRide } from "@/lib/ingest/fit";
 /** The fields of a SummaryActivity this app reads. */
 export interface StravaSummaryActivity {
   id: number;
+  athlete?: { id: number };
   name: string;
   sport_type: string;
   type?: string;

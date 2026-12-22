@@ -68,7 +68,12 @@ async function tokenRequest(params: Record<string, string>): Promise<TokenRespon
     method: "POST",
     body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, ...params }),
   });
-  if (!res.ok) throw new StravaAuthError(`token request failed (${res.status})`);
+  // Only a refusal says anything about the grant. An outage must not read as
+  // the rider having revoked access.
+  if (res.status === 400 || res.status === 401) {
+    throw new StravaAuthError(`token request failed (${res.status})`);
+  }
+  if (!res.ok) throw new Error(`Strava said ${res.status} for a token request`);
   return (await res.json()) as TokenResponse;
 }
 
@@ -187,6 +192,28 @@ export class StravaClient {
 
   getActivity(id: number) {
     return this.get<StravaSummaryActivity>(`/activities/${id}`);
+  }
+
+  /** Whether the rider really has withdrawn access, by trying to use it. */
+  async isRevoked(): Promise<boolean> {
+    try {
+      await this.get("/athlete");
+      return false;
+    } catch (e) {
+      if (e instanceof StravaAuthError) return true;
+      throw e;
+    }
+  }
+
+  /** Whether an activity really is gone from Strava. */
+  async isDeleted(id: number): Promise<boolean> {
+    try {
+      await this.getActivity(id);
+      return false;
+    } catch (e) {
+      if (e instanceof NotFoundError) return true;
+      throw e;
+    }
   }
 
   getStreams(id: number) {

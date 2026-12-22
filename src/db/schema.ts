@@ -14,6 +14,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { openToken, sealToken } from "../lib/strava/token-box";
 
 /**
  * Schema.
@@ -23,6 +24,13 @@ import {
  * replacement. Same split too: a small summary row per ride, and sample streams
  * in a separate table so listing a season never deserialises millions of points.
  */
+
+/** A Strava token: encrypted in the column, plain in the code that uses it. */
+const stravaToken = customType<{ data: string; driverData: string }>({
+  dataType: () => "text",
+  toDriver: sealToken,
+  fromDriver: openToken,
+});
 
 /** Postgres bytea <-> Uint8Array, so typed arrays round-trip without JSON. */
 const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
@@ -258,7 +266,7 @@ export const shareLinks = pgTable(
 /**
  * One rider's Strava authorisation.
  *
- * Tokens are stored as Strava issues them. Refreshing returns a new refresh
+ * Tokens are encrypted at rest (see `token-box.ts`). Refreshing returns a new refresh
  * token and invalidates the old one immediately, so the row must be rewritten
  * on every refresh or the connection is lost at the next one.
  */
@@ -267,8 +275,8 @@ export const stravaConnections = pgTable("strava_connections", {
     .primaryKey()
     .references(() => user.id, { onDelete: "cascade" }),
   athleteId: bigint("athlete_id", { mode: "number" }).notNull().unique(),
-  accessToken: text("access_token").notNull(),
-  refreshToken: text("refresh_token").notNull(),
+  accessToken: stravaToken("access_token").notNull(),
+  refreshToken: stravaToken("refresh_token").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   scope: text("scope").notNull(),
   /** Next page of the athlete's activity list to read during backfill. */

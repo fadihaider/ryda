@@ -481,8 +481,10 @@ export interface StravaEvent {
 /**
  * Act on one webhook event.
  *
- * Events carry ids only, so a create costs a request to fetch the activity and
- * one for its streams. Renames do not: the new title is in the event.
+ * Events are not signed, so an event is a hint about where to look and never
+ * the evidence itself. Whatever it claims — access withdrawn, a ride deleted, a
+ * new title — is read back from Strava with the rider's own token first, and
+ * nothing is changed on the event's word alone. That costs one request each.
  */
 export async function handleEvent(event: StravaEvent): Promise<void> {
   const [connection] = await db
@@ -492,15 +494,19 @@ export async function handleEvent(event: StravaEvent): Promise<void> {
     .limit(1);
   if (!connection) return;
   const userId = connection.userId;
+  const client = new StravaClient(connection);
 
   if (event.object_type === "athlete") {
-    if (event.updates?.authorized === "false") await forgetConnection(userId);
+    if (event.updates?.authorized === "false" && (await client.isRevoked())) {
+      await forgetConnection(userId);
+    }
     return;
   }
 
   const activityId = event.object_id;
 
   if (event.aspect_type === "delete") {
+    if (!(await client.isDeleted(activityId))) return;
     await removeStravaCopy(userId, activityId);
     // A file ride survives, but its link would now lead nowhere.
     await db
@@ -518,17 +524,22 @@ export async function handleEvent(event: StravaEvent): Promise<void> {
     return;
   }
 
-  const client = new StravaClient(connection);
+  // Privacy changes and the like touch nothing stored here.
+  const renamed = event.updates && "title" in event.updates;
+  const retyped = event.updates && "type" in event.updates;
+  if (event.aspect_type === "update" && !renamed && !retyped) return;
 
-  if (event.aspect_type === "update" && event.updates && !("type" in event.updates)) {
-    const title = event.updates.title;
-    if (title !== undefined) await rename(userId, activityId, title);
+  const activity = await client.getActivity(activityId);
+  // The rider's token can read other people's public activities too.
+  if (activity.athlete?.id !== connection.athleteId) return;
+
+  if (event.aspect_type === "update" && !retyped) {
+    await rename(userId, activityId, activity.name);
     return;
   }
 
-  // A create, or a change of type. Either way the activity's sport has to be
-  // read fresh, and the outcome decided again.
-  const activity = await client.getActivity(activityId);
+  // A create, or a change of type. Either way the activity's sport was read
+  // fresh, and the outcome is decided again.
   await recordActivities(userId, [activity], 1);
   await rename(userId, activityId, activity.name);
 

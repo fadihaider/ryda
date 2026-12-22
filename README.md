@@ -337,7 +337,7 @@ and the phone together. Sign-in returns the bearer token.
 | `GET /api/strava/status` | connection and backfill progress |
 | `POST /api/strava/sync` | run one batch now (≤45 s) |
 | `POST /api/strava/disconnect` | revoke tokens; stored rides are kept |
-| `GET,POST /api/strava/webhook` | Strava's push subscription callback (no auth) |
+| `GET,POST /api/strava/webhook/:secret` | Strava's push subscription callback; the secret stands in for a signature, and every claim is checked with Strava |
 | `GET /api/cron/strava` | daily job; `Authorization: Bearer $CRON_SECRET` |
 
 `/api/summary` exists because a widget is woken by the OS on a budget, cannot
@@ -361,6 +361,9 @@ vercel env add BETTER_AUTH_URL production      # https://<your-domain>
 npm run db:migrate
 ```
 
+Sign-up is closed by default. To create the first account, deploy with
+`ALLOW_SIGN_UP=true`, sign up, then remove it and redeploy.
+
 Strava sync additionally needs an API application from
 <https://www.strava.com/settings/api>, with its Authorization Callback Domain
 set to the production domain (`localhost` is always allowed), and:
@@ -369,14 +372,19 @@ set to the production domain (`localhost` is always allowed), and:
 vercel env add STRAVA_CLIENT_ID production
 vercel env add STRAVA_CLIENT_SECRET production
 vercel env add STRAVA_VERIFY_TOKEN production    # openssl rand -hex 16
+vercel env add STRAVA_WEBHOOK_SECRET production  # openssl rand -hex 32
+vercel env add STRAVA_TOKEN_KEY production       # openssl rand -base64 32
 vercel env add CRON_SECRET production            # openssl rand -hex 16
 # after deploying, once:
 node --env-file=.env.local scripts/strava-subscribe.mjs https://<your-domain>
-vercel env add STRAVA_SUBSCRIPTION_ID production # the id it printed
+vercel env add STRAVA_SUBSCRIPTION_ID production # the id it printed; then redeploy
 ```
 
-The webhook must be reachable without authentication, so deployment protection
-has to stay off. Every ride route still requires a session.
+`STRAVA_TOKEN_KEY` encrypts the stored Strava tokens. Losing it means
+reconnecting Strava, nothing more.
+
+The webhook must be reachable without a session, so deployment protection has
+to stay off. Every ride route still requires a session.
 
 ---
 

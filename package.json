@@ -22,11 +22,11 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
-    "better-auth": "^1.6.26",
+    "better-auth": "^1.7.31",
     "drizzle-orm": "^0.45.2",
     "fit-file-parser": "^4.1.0",
-    "maplibre-gl": "^6.3.0",
-    "next": "16.3.0",
+    "maplibre-gl": "^6.23.1",
+    "next": "^16.5.3",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "uplot": "^1.6.32"
@@ -38,7 +38,7 @@
     "@types/react-dom": "^19",
     "drizzle-kit": "^0.31.10",
     "eslint": "^9",
-    "eslint-config-next": "16.3.0",
+    "eslint-config-next": "^16.5.3",
     "linkedom": "^0.18.13",
     "tailwindcss": "^4",
     "tsx": "^4.20.3",

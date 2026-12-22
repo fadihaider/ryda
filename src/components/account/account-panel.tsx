@@ -12,7 +12,7 @@ import { SyncPanel } from "./sync-panel";
  * browser and the app works with no account at all; signing in adds durability
  * and a second device, which is a different thing from being the price of entry.
  */
-export function AccountPanel() {
+export function AccountPanel({ signUpOpen }: { signUpOpen: boolean }) {
   const { data: session, isPending } = useSession();
 
   return (
@@ -44,13 +44,13 @@ export function AccountPanel() {
           <StravaPanel />
         </>
       ) : (
-        <SignInForm />
+        <SignInForm signUpOpen={signUpOpen} />
       )}
     </div>
   );
 }
 
-function SignInForm() {
+function SignInForm({ signUpOpen }: { signUpOpen: boolean }) {
   const [mode, setMode] = useState<"in" | "up">("in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -72,6 +72,7 @@ function SignInForm() {
 
   return (
     <form onSubmit={submit} className="mt-6 max-w-[380px] rounded-xl border border-hairline bg-surface-1 p-5">
+      {signUpOpen ? (
       <div className="inline-flex rounded-lg border border-hairline bg-surface-2 p-0.5">
         {(["in", "up"] as const).map((m) => (
           <button
@@ -90,8 +91,9 @@ function SignInForm() {
           </button>
         ))}
       </div>
+      ) : null}
 
-      <div className="mt-4 flex flex-col gap-3">
+      <div className={`${signUpOpen ? "mt-4 " : ""}flex flex-col gap-3`}>
         {mode === "up" ? (
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] text-ink-secondary">Name</span>
