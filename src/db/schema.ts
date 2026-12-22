@@ -14,6 +14,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { LoadSource } from "../lib/analysis/metrics";
 import { openToken, sealToken } from "../lib/strava/token-box";
 
 /**
@@ -109,6 +110,9 @@ export const riderSettings = pgTable("rider_settings", {
   /** Lactate threshold heart rate, bpm. Zero means the rider has not set one,
    *  and heart-rate zones stay hidden rather than being anchored on a guess. */
   lthr: integer("lthr").notNull().default(0),
+  maxHr: integer("max_hr").notNull().default(0),
+  restingHr: integer("resting_hr").notNull().default(55),
+  sex: text("sex").$type<"M" | "F">().notNull().default("M"),
   configured: boolean("configured").notNull().default(false),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -154,7 +158,9 @@ export const rides = pgTable(
 
     meanPower: real("mean_power").notNull(),
     weightedPower: real("weighted_power").notNull(),
+    /** From heart rate when the ride has it, otherwise from power. */
     load: real("load").notNull(),
+    loadSource: text("load_source").$type<LoadSource>().notNull().default("power"),
     meanHeartRate: real("mean_heart_rate"),
     /** Calories the recording device computed, when the file carried one.
      *  Null means nothing was recorded and the figure has to be derived from
@@ -162,6 +168,9 @@ export const rides = pgTable(
     reportedCalories: real("reported_calories"),
     decouplingPercent: real("decoupling_percent"),
     confidence: text("confidence").notNull(),
+    /** Which model and which rider settings produced the figures above. Any
+     *  other value than today's means they are due to be re-derived. */
+    analysisKey: text("analysis_key"),
 
     /** Pathname of the original file in the private Blob store, when kept. */
     blobPath: text("blob_path"),
@@ -175,7 +184,7 @@ export const rides = pgTable(
      * it. So a Strava-sourced ride is replaced the moment the file arrives,
      * and nothing Strava does — an edit, a delete — may destroy a file ride.
      */
-    source: text("source").notNull().default("file"),
+    source: text("source").$type<"file" | "strava">().notNull().default("file"),
     /** The Strava activity this ride corresponds to, whichever source supplied
      *  the samples. Drives "View on Strava" and lets renames and deletes find
      *  the ride. */
@@ -317,6 +326,10 @@ export const stravaActivities = pgTable(
     deviceName: text("device_name"),
     /** From a power meter, rather than Strava's own estimate. */
     deviceWatts: boolean("device_watts").notNull().default(false),
+    /** Mean power as Strava has it: measured with a meter, else its estimate. */
+    averageWatts: real("average_watts"),
+    /** When the segment efforts were read. Null means they still have to be. */
+    effortsSyncedAt: timestamp("efforts_synced_at"),
     /** New rides jump the backfill queue, so today's ride is not stuck behind 2019. */
     priority: integer("priority").notNull().default(0),
     state: text("state").notNull().default("pending"),
@@ -327,5 +340,43 @@ export const stravaActivities = pgTable(
   (t) => [
     primaryKey({ columns: [t.userId, t.activityId] }),
     index("strava_activities_queue_idx").on(t.userId, t.state, t.priority, t.startedAt),
+  ],
+);
+
+/**
+ * Strava segment efforts.
+ *
+ * Tied to the Strava activity rather than to a ride: a ride's id changes when a
+ * file replaces Strava's copy of it, and the efforts must survive that. Ids are
+ * text because effort ids are 64-bit and do not survive as JavaScript numbers.
+ */
+export const segmentEfforts = pgTable(
+  "segment_efforts",
+  {
+    userId: text("user_id").notNull(),
+    id: text("id").notNull(),
+    activityId: bigint("activity_id", { mode: "number" }).notNull(),
+    segmentId: text("segment_id").notNull(),
+    name: text("name").notNull(),
+    city: text("city"),
+    distanceMeters: real("distance_meters").notNull(),
+    /** Percent. */
+    meanGrade: real("mean_grade").notNull(),
+    /** Strava's scale: 0 is uncategorised, 5 is hors catégorie. */
+    climbCategory: integer("climb_category").notNull().default(0),
+    /** Rider's wall-clock start, as Strava writes it. */
+    startedAtLocal: text("started_at_local").notNull(),
+    elapsedSeconds: integer("elapsed_seconds").notNull(),
+    movingSeconds: integer("moving_seconds").notNull(),
+    meanHeartRate: real("mean_heart_rate"),
+    maxHeartRate: real("max_heart_rate"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.id] }),
+    index("segment_efforts_segment_idx").on(t.userId, t.segmentId),
+    foreignKey({
+      columns: [t.userId, t.activityId],
+      foreignColumns: [stravaActivities.userId, stravaActivities.activityId],
+    }).onDelete("cascade"),
   ],
 );

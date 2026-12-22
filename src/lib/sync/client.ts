@@ -1,6 +1,7 @@
 import { buildPowerCurve } from "@/lib/analysis/curve";
-import { estimatePower } from "@/lib/analysis/power";
-import { toProfile, type RiderSettings } from "@/lib/rider-settings";
+import { analyseRide } from "@/lib/analysis/analyse";
+import { rideDetails } from "@/lib/analysis/details";
+import type { RiderSettings } from "@/lib/rider-settings";
 import { isSameRide } from "@/lib/rides/match";
 import {
   deleteRide,
@@ -10,7 +11,9 @@ import {
   updateRideDetails,
   type RideSummary,
 } from "@/lib/store/rides";
-import { decodeStreams, encodeStreams, type WireRide, type WireStreams } from "./wire";
+import { dismissedRides, forgetDismissals } from "@/lib/store/dismissed";
+import { libraryChanged } from "@/lib/store/library";
+import { decodeStreams, encodeStreams, type PushedRide, type WireRide, type WireStreams } from "./wire";
 import { differs } from "./diff";
 
 /**
@@ -41,7 +44,7 @@ export interface SyncProgress {
 
 export interface SyncResult {
   pushed: number;
-  /** Rides already on the server whose numbers had changed here. */
+  /** Rides already on the server that were renamed or completed here. */
   updated: number;
   pulled: number;
   /** Strava copies removed here because the server no longer has them. */
@@ -50,7 +53,7 @@ export interface SyncResult {
 }
 
 
-function toWireRide(summary: RideSummary): WireRide {
+function toPushedRide(summary: RideSummary): PushedRide {
   return {
     id: summary.id,
     name: summary.name,
@@ -59,19 +62,7 @@ function toWireRide(summary: RideSummary): WireRide {
     sport: summary.sport,
     hasMeasuredPower: summary.hasMeasuredPower,
     devices: summary.devices,
-    durationSeconds: summary.durationSeconds,
-    movingSeconds: summary.movingSeconds,
-    distanceMeters: summary.distanceMeters,
-    elevationGainMeters: summary.elevationGainMeters,
-    meanPower: summary.meanPower,
-    weightedPower: summary.weightedPower,
-    load: summary.load,
-    meanHeartRate: summary.meanHeartRate,
     reportedCalories: summary.reportedCalories,
-    decouplingPercent: summary.decouplingPercent,
-    confidence: summary.confidence,
-    sampleCount: summary.n,
-    altitudeSource: summary.altitudeSource,
   };
 }
 
@@ -90,9 +81,28 @@ export class NotSignedInError extends Error {
   }
 }
 
-export async function sync(
+let last: Promise<unknown> = Promise.resolve();
+
+/**
+ * One sync at a time. An import, the Strava panel and the page opening can each
+ * ask for one, and two at once would both upload the same rides. A later caller
+ * waits its turn rather than sharing the run in progress, which may already be
+ * past the rides it was called for.
+ */
+export function sync(
   settings: RiderSettings,
   onProgress?: (progress: SyncProgress) => void,
+  options: { automatic?: boolean } = {},
+): Promise<SyncResult> {
+  const run = last.then(() => runSync(settings, onProgress, options.automatic === true));
+  last = run.catch(() => {});
+  return run;
+}
+
+async function runSync(
+  settings: RiderSettings,
+  onProgress: ((progress: SyncProgress) => void) | undefined,
+  automatic: boolean,
 ): Promise<SyncResult> {
   const [listed, remote] = await Promise.all([listRides(), fetchRemoteRides()]);
   const remoteIds = new Set(remote.map((r) => r.id));
@@ -119,16 +129,21 @@ export async function sync(
   for (const r of local) {
     const there = byId.get(r.id);
     if (!there?.stravaActivityId) continue;
-    if (r.name !== there.name || r.stravaActivityId !== there.stravaActivityId) {
-      await updateRideDetails(r.id, { name: there.name, stravaActivityId: there.stravaActivityId });
-      r.name = there.name;
-      r.stravaActivityId = there.stravaActivityId;
+    const { name, stravaActivityId, stravaAverageWatts } = there;
+    if (
+      r.name !== name ||
+      r.stravaActivityId !== stravaActivityId ||
+      (r.stravaAverageWatts ?? null) !== stravaAverageWatts
+    ) {
+      await updateRideDetails(r.id, { name, stravaActivityId, stravaAverageWatts });
+      r.name = name;
+      r.stravaActivityId = stravaActivityId;
     }
   }
 
   // Files the server lacks, plus files whose server copy is still Strava's.
   const toPush = localFiles.filter(
-    (r) => !remoteIds.has(r.id) || byId.get(r.id)?.source === "strava",
+    (r) => !remoteIds.has(r.id) || byId.get(r.id)?.origin === "strava",
   );
   for (let i = 0; i < toPush.length; i++) {
     const summary = toPush[i];
@@ -140,7 +155,7 @@ export async function sync(
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          ride: toWireRide(summary),
+          ride: toPushedRide(summary),
           streams: encodeStreams(stored.streams, stored.meta),
         }),
       });
@@ -163,9 +178,8 @@ export async function sync(
     }
   }
 
-  // Rides the server already has, but whose analysis has moved on here. Sent
-  // without streams: the samples have not changed and re-uploading a megabyte
-  // per ride to correct six floats would make correcting anything unthinkable.
+  // Rides the server already has, renamed here or with a calorie figure it
+  // lacks. Sent without streams: the samples have not changed.
   const pushedIds = new Set(toPush.map((r) => r.id));
   const toUpdate = local.filter((r) => {
     const there = byId.get(r.id);
@@ -180,7 +194,7 @@ export async function sync(
       const res = await fetch("/api/rides", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ride: toWireRide(summary) }),
+        body: JSON.stringify({ ride: toPushedRide(summary) }),
       });
       if (!res.ok) throw new Error(`server said ${res.status}`);
       result.updated++;
@@ -189,12 +203,17 @@ export async function sync(
     }
   }
 
+  // Rides removed from this browser stay out of it until someone asks for a sync.
+  const dismissed = automatic ? dismissedRides() : new Set<string>();
+  if (!automatic) forgetDismissals();
+
   // A Strava copy of a ride this browser holds as a file is about to be
   // superseded by that file; pulling it down would only duplicate the ride.
   const toPull = remote.filter(
     (r) =>
       !localIds.has(r.id) &&
-      !(r.source === "strava" && localFiles.some((f) => isSameRide(f, r))),
+      !dismissed.has(r.id) &&
+      !(r.origin === "strava" && localFiles.some((f) => isSameRide(f, r))),
   );
   for (let i = 0; i < toPull.length; i++) {
     const ride = toPull[i];
@@ -209,24 +228,14 @@ export async function sync(
       // wire. The rider's mass and threshold live on this device, and the model
       // itself changes — a ride pulled down should read the way it would if the
       // file had been imported here.
-      const profile = toProfile(settings);
-      const { watts, confidence } = estimatePower(streams, meta, profile);
-      const { computeRideMetrics } = await import("@/lib/analysis/metrics");
-      const metrics = computeRideMetrics({
-        watts,
-        time: streams.time,
-        distance: streams.distance,
-        altitude: streams.altitude,
-        heartrate: streams.heartrate,
-        paused: streams.paused,
-        ftp: profile.ftp,
-      });
+      const { watts, summary } = analyseRide(streams, meta, settings);
 
       await saveRide({
         curve: buildPowerCurve(watts).watts,
         origin: {
-          source: ride.source === "strava" ? "strava" : "file",
-          stravaActivityId: ride.stravaActivityId ?? null,
+          source: ride.origin,
+          stravaActivityId: ride.stravaActivityId,
+          stravaAverageWatts: ride.stravaAverageWatts,
         },
         ride: {
           streams,
@@ -240,17 +249,9 @@ export async function sync(
           reported: {},
         },
         summary: {
-          durationSeconds: metrics.durationSeconds,
-          movingSeconds: metrics.movingSeconds,
-          distanceMeters: metrics.distanceMeters,
-          elevationGainMeters: metrics.elevationGainMeters,
-          meanPower: metrics.meanPower,
-          weightedPower: metrics.weightedPower,
-          load: metrics.load,
-          meanHeartRate: metrics.meanHeartRate,
+          ...summary,
+          details: rideDetails(streams, settings),
           reportedCalories: ride.reportedCalories ?? null,
-          decouplingPercent: metrics.decoupling?.percent ?? null,
-          confidence: confidence.level,
         },
       });
       result.pulled++;
@@ -282,7 +283,8 @@ function reasonOf(e: unknown): string {
  */
 export async function pushQuietly(settings: RiderSettings): Promise<void> {
   try {
-    await sync(settings);
+    await sync(settings, undefined, { automatic: true });
+    libraryChanged();
   } catch {
     // Signed out, or offline. The Sync button on the account page remains the
     // deliberate path; this is only ever an accelerator.

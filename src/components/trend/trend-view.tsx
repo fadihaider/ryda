@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   computeTrainingLoad,
   consistency,
   rampRate,
   type DatedLoad,
 } from "@/lib/analysis/training-load";
-import { listRides, type RideSummary } from "@/lib/store/rides";
+import { useLibrary } from "@/lib/store/library";
 import { TrendChart } from "./trend-chart";
 
 const RANGES = [
@@ -18,12 +18,8 @@ const RANGES = [
 ];
 
 export function TrendView() {
-  const [rides, setRides] = useState<RideSummary[] | null>(null);
+  const { rides } = useLibrary();
   const [rangeId, setRangeId] = useState("180");
-
-  useEffect(() => {
-    listRides().then(setRides).catch(() => setRides([]));
-  }, []);
 
   const series = useMemo(() => {
     if (!rides || rides.length === 0) return [];

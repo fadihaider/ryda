@@ -36,6 +36,7 @@ export async function GET(request: Request) {
       localDate: schema.rides.localDate,
       startedAt: schema.rides.startedAt,
       load: schema.rides.load,
+      loadSource: schema.rides.loadSource,
       distanceMeters: schema.rides.distanceMeters,
       movingSeconds: schema.rides.movingSeconds,
       weightedPower: schema.rides.weightedPower,
@@ -95,6 +96,7 @@ export async function GET(request: Request) {
       elevationGainMeters: Math.round(latest.elevationGainMeters),
       weightedPower: Math.round(latest.weightedPower),
       load: round(latest.load),
+      loadSource: latest.loadSource,
       calories: Math.round(
         energyFor(latest.reportedCalories, latest.meanPower, latest.movingSeconds).calories,
       ),

@@ -1,9 +1,15 @@
 import { and, desc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { decodeStreams, type WireRide, type WireStreams } from "@/lib/sync/wire";
+import { analyseRide } from "@/lib/analysis/analyse";
+import { decodeStreams, type PushedRide, type WireRide, type WireStreams } from "@/lib/sync/wire";
 import { energyFor, kilojoulesFrom } from "@/lib/analysis/metrics";
-import { supersedeStravaCopies, writeRide } from "@/lib/rides/server-store";
+import {
+  analysisColumns,
+  loadRiderSettings,
+  supersedeStravaCopies,
+  writeRide,
+} from "@/lib/rides/server-store";
 
 /**
  * A rider's rides.
@@ -16,24 +22,27 @@ export async function GET(request: Request) {
   const user = await requireUser(request);
   if (!user) return unauthorized();
 
+  const { rides, stravaActivities: activities } = schema;
   const rows = await db
-    .select()
-    .from(schema.rides)
-    .where(eq(schema.rides.userId, user.id))
-    .orderBy(desc(schema.rides.startedAt));
+    .select({ ride: rides, watts: activities.averageWatts, metered: activities.deviceWatts })
+    .from(rides)
+    .leftJoin(
+      activities,
+      and(eq(activities.userId, rides.userId), eq(activities.activityId, rides.stravaActivityId)),
+    )
+    .where(eq(rides.userId, user.id))
+    .orderBy(desc(rides.startedAt));
 
-  return Response.json({ rides: rows.map(toWire) });
+  return Response.json({
+    rides: rows.map(({ ride, watts, metered }) => toWire(ride, metered ? null : watts)),
+  });
 }
 
 interface PushBody {
-  ride: WireRide;
+  ride: PushedRide;
   /**
-   * Omit to update an existing ride's summary without re-sending its samples.
-   *
-   * Streams are immutable once recorded; the numbers derived from them are not.
-   * The model changes, the rider's mass changes, and a re-import picks up a
-   * field the parser did not used to read. Requiring the streams to correct any
-   * of that would mean pushing a megabyte per ride to change six floats.
+   * Omit to correct a stored ride's name or device calories without re-sending
+   * its samples: a megabyte per ride is a lot to change one field.
    */
   streams?: WireStreams;
 }
@@ -68,7 +77,11 @@ export async function POST(request: Request) {
   if (!streams?.channels) {
     const updated = await db
       .update(schema.rides)
-      .set(summaryOnly(ride))
+      .set({
+        name: ride.name,
+        reportedCalories: ride.reportedCalories ?? null,
+        updatedAt: new Date(),
+      })
       .where(and(eq(schema.rides.id, ride.id), eq(schema.rides.userId, user.id)))
       .returning({ id: schema.rides.id });
     if (updated.length === 0) {
@@ -89,7 +102,14 @@ export async function POST(request: Request) {
     return Response.json({ error: "sampleCount does not match the time channel" }, { status: 400 });
   }
 
+  const analysis = analyseRide(
+    decoded.streams,
+    decoded.meta,
+    await loadRiderSettings(user.id),
+  );
+
   const values = {
+    ...analysisColumns(analysis.summary),
     id: ride.id,
     userId: user.id,
     name: ride.name,
@@ -101,20 +121,10 @@ export async function POST(request: Request) {
     speedIsDerived: streams.speedIsDerived === true,
     hasMeasuredPower: ride.hasMeasuredPower,
     devices: ride.devices ?? [],
-    durationSeconds: Math.round(ride.durationSeconds),
-    movingSeconds: Math.round(ride.movingSeconds),
-    distanceMeters: ride.distanceMeters,
-    elevationGainMeters: ride.elevationGainMeters,
-    meanPower: ride.meanPower,
-    weightedPower: ride.weightedPower,
-    load: ride.load,
-    meanHeartRate: ride.meanHeartRate,
     reportedCalories: ride.reportedCalories ?? null,
-    decouplingPercent: ride.decouplingPercent,
-    confidence: ride.confidence,
     // Anything uploaded with samples came from a file on a device. Strava
     // copies are only ever written by the server itself.
-    source: "file",
+    source: "file" as const,
     updatedAt: new Date(),
   };
 
@@ -152,34 +162,10 @@ export async function DELETE(request: Request) {
   return Response.json({ deleted: id });
 }
 
-/**
- * The fields a re-analysis can legitimately change.
- *
- * Deliberately excludes sampleCount, altitudeSource and speedIsDerived: those
- * describe the recording, not the interpretation, and are only knowable from
- * the streams themselves. Letting a summary-only push rewrite them would let a
- * client quietly claim a ride was recorded differently than it was.
- */
-function summaryOnly(ride: WireRide) {
-  return {
-    name: ride.name,
-    localDate: ride.localDate,
-    durationSeconds: Math.round(ride.durationSeconds),
-    movingSeconds: Math.round(ride.movingSeconds),
-    distanceMeters: ride.distanceMeters,
-    elevationGainMeters: ride.elevationGainMeters,
-    meanPower: ride.meanPower,
-    weightedPower: ride.weightedPower,
-    load: ride.load,
-    meanHeartRate: ride.meanHeartRate,
-    reportedCalories: ride.reportedCalories ?? null,
-    decouplingPercent: ride.decouplingPercent,
-    confidence: ride.confidence,
-    updatedAt: new Date(),
-  };
-}
-
-export function toWire(row: typeof schema.rides.$inferSelect): WireRide {
+function toWire(
+  row: typeof schema.rides.$inferSelect,
+  stravaAverageWatts: number | null,
+): WireRide {
   return {
     id: row.id,
     name: row.name,
@@ -195,6 +181,7 @@ export function toWire(row: typeof schema.rides.$inferSelect): WireRide {
     meanPower: row.meanPower,
     weightedPower: row.weightedPower,
     load: row.load,
+    loadSource: row.loadSource,
     meanHeartRate: row.meanHeartRate,
     decouplingPercent: row.decouplingPercent,
     confidence: row.confidence,
@@ -208,8 +195,9 @@ export function toWire(row: typeof schema.rides.$inferSelect): WireRide {
     // this to decide what to push; a field the server accepts but never returns
     // reads as permanently unsynced, and every sync re-uploads it forever.
     reportedCalories: row.reportedCalories,
-    source: row.source,
+    origin: row.source,
     stravaActivityId: row.stravaActivityId,
+    stravaAverageWatts,
   };
 }
 

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CursorStore, type Selection } from "@/lib/cursor-store";
 import { estimatePower } from "@/lib/analysis/power";
+import { heartProfile } from "@/lib/analysis/heart";
 import { computeRideMetrics } from "@/lib/analysis/metrics";
 import type { RideMeta, RideStreams } from "@/lib/analysis/types";
 import {
@@ -106,8 +107,9 @@ export function RideView({
       heartrate: streams.heartrate?.subarray(from, to),
       paused: streams.paused?.subarray(from, to),
       ftp,
+      heart: heartProfile(settings),
     });
-  }, [power.watts, streams, meta.n, selection, ftp]);
+  }, [power.watts, streams, meta.n, selection, ftp, settings]);
 
   const mapValues =
     mapChannel === "power"

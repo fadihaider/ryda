@@ -120,6 +120,39 @@ export class NotFoundError extends Error {
   }
 }
 
+/** The fields of a DetailedSegmentEffort this app reads. */
+export interface StravaEffort {
+  /** A string when it is too large to be a number. */
+  id: number | string;
+  elapsed_time: number;
+  moving_time: number;
+  start_date_local: string;
+  average_heartrate?: number;
+  max_heartrate?: number;
+  segment: {
+    id: number | string;
+    name: string;
+    city?: string | null;
+    distance: number;
+    average_grade: number;
+    climb_category?: number;
+  };
+}
+
+/**
+ * Parse a response, keeping integers past 2^53 as strings.
+ *
+ * Segment effort ids are that large, and JSON.parse would round them to a
+ * neighbour's id without a word.
+ */
+export function parseStravaJson(text: string): unknown {
+  const revive = (_key: string, value: unknown, context?: { source?: string }) =>
+    typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)
+      ? (context?.source ?? value)
+      : value;
+  return JSON.parse(text, revive);
+}
+
 type Connection = typeof schema.stravaConnections.$inferSelect;
 
 /**
@@ -178,7 +211,7 @@ export class StravaClient {
     }
     if (res.status === 404) throw new NotFoundError(path);
     if (!res.ok) throw new Error(`Strava said ${res.status} for ${path}`);
-    return (await res.json()) as T;
+    return parseStravaJson(await res.text()) as T;
   }
 
   private noteUsage(res: Response): void {
@@ -200,6 +233,14 @@ export class StravaClient {
 
   getActivity(id: number) {
     return this.get<StravaSummaryActivity>(`/activities/${id}`);
+  }
+
+  /** The activity's efforts on Strava segments, minor segments included. */
+  async getEfforts(id: number): Promise<StravaEffort[]> {
+    const activity = await this.get<{ segment_efforts?: StravaEffort[] }>(`/activities/${id}`, {
+      include_all_efforts: "true",
+    });
+    return (activity.segment_efforts ?? []).filter((e) => e.segment);
   }
 
   /** Whether the rider really has withdrawn access, by trying to use it. */

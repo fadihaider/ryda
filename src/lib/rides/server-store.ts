@@ -1,5 +1,6 @@
 import { and, eq, gte, lte } from "drizzle-orm";
 import { db, schema } from "@/db";
+import type { AnalysisSummary } from "@/lib/analysis/analyse";
 import type { RideStreams } from "@/lib/analysis/types";
 import { DEFAULT_SETTINGS, sanitise, type RiderSettings } from "@/lib/rider-settings";
 import { isSameRide, MATCH_TOLERANCE_SECONDS, type RideTiming } from "./match";
@@ -121,23 +122,29 @@ export async function supersedeStravaCopies(
     );
 }
 
-/** The rider's saved numbers, or the defaults when they have saved none. */
-export async function loadRiderSettings(userId: string): Promise<RiderSettings> {
+/** The rider's saved numbers, or null when they have saved none. */
+export async function savedRiderSettings(userId: string): Promise<RiderSettings | null> {
   const [saved] = await db
     .select()
     .from(schema.riderSettings)
     .where(eq(schema.riderSettings.userId, userId))
     .limit(1);
-  if (!saved) return DEFAULT_SETTINGS;
-  return sanitise({
-    riderKg: saved.riderKg,
-    bikeKg: saved.bikeKg,
-    positionId: saved.positionId,
-    surfaceId: saved.surfaceId,
-    ftp: saved.ftp,
-    lthr: saved.lthr,
-    configured: saved.configured,
-  });
+  // Through the clamp on the way out too: a row from before a bound changed
+  // would otherwise reach a client as a value it will not accept back.
+  return saved ? sanitise(saved) : null;
+}
+
+export async function loadRiderSettings(userId: string): Promise<RiderSettings> {
+  return (await savedRiderSettings(userId)) ?? DEFAULT_SETTINGS;
+}
+
+/** An analysis as columns. The durations are integers in the table. */
+export function analysisColumns(summary: AnalysisSummary) {
+  return {
+    ...summary,
+    durationSeconds: Math.round(summary.durationSeconds),
+    movingSeconds: Math.round(summary.movingSeconds),
+  };
 }
 
 function toBuffer(view: ArrayBufferView | undefined): Uint8Array | null {

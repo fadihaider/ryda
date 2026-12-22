@@ -14,22 +14,55 @@ import type { RiderSettingsResponse } from "@/app/api/rider-settings/route";
  * power for a client that has no physics of its own.
  *
  * Failures are swallowed on purpose. Saving your weight must not fail because
- * the network is down, and the next save or the next sync carries it up.
+ * the network is down: the save is marked unsent, and the next sync carries it
+ * up instead of replacing it with the account's older copy.
  */
 export async function pushSettings(settings: RiderSettings): Promise<void> {
+  markUnsent(true);
   try {
-    await fetch("/api/rider-settings", {
+    const res = await fetch("/api/rider-settings", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(settings),
     });
+    // Signed out is not unsent: signing in later has its own rule below.
+    if (res.ok || res.status === 401) markUnsent(false);
   } catch {
-    // Offline, or signed out. Either way this is not worth interrupting a save.
+    // Offline. Not worth interrupting a save.
+  }
+}
+
+const UNSENT_KEY = "ryda-rider-unsent";
+const PUSH_DELAY_MS = 1000;
+let pending: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Push once the rider has stopped typing. Every push has the server re-derive
+ * every ride, and "105" passes through 1 and 10 on the way.
+ */
+export function pushSettingsSoon(settings: RiderSettings): void {
+  markUnsent(true);
+  clearTimeout(pending);
+  pending = setTimeout(() => void pushSettings(settings), PUSH_DELAY_MS);
+}
+
+function markUnsent(unsent: boolean): void {
+  try {
+    if (unsent) localStorage.setItem(UNSENT_KEY, "1");
+    else localStorage.removeItem(UNSENT_KEY);
+  } catch {}
+}
+
+function hasUnsent(): boolean {
+  try {
+    return localStorage.getItem(UNSENT_KEY) !== null;
+  } catch {
+    return false;
   }
 }
 
 /**
- * Reconcile this browser's settings with the account's, once, at sign-in.
+ * Reconcile this browser's settings with the account's, before a sync.
  *
  * Order matters and is not symmetric. If the server has nothing, this browser's
  * settings are the only real ones and go up — skipping that step is what leaves
@@ -42,6 +75,10 @@ export async function pushSettings(settings: RiderSettings): Promise<void> {
  */
 export async function reconcileSettings(): Promise<RiderSettings> {
   const local = loadSettings();
+  if (hasUnsent()) {
+    await pushSettings(local);
+    return local;
+  }
 
   let remote: RiderSettingsResponse | null = null;
   try {

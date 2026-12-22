@@ -1,4 +1,7 @@
 import type { ParsedRide } from "@/lib/ingest/fit";
+import type { AnalysisSummary } from "@/lib/analysis/analyse";
+import type { RideDetails } from "@/lib/analysis/details";
+import type { LoadSource } from "@/lib/analysis/metrics";
 import type { AltitudeSource, RideMeta, RideStreams } from "@/lib/analysis/types";
 
 /**
@@ -25,7 +28,7 @@ const STREAMS = "streams";
 const CURVES = "curves";
 
 /** Row shown in the library and used by the trend chart. Small on purpose. */
-export interface RideSummary {
+export interface RideSummary extends Omit<AnalysisSummary, "loadSource" | "analysisKey"> {
   id: string;
   name: string;
   /** ISO timestamp of the ride start. */
@@ -37,24 +40,20 @@ export interface RideSummary {
   altitudeSource: AltitudeSource;
   hasMeasuredPower: boolean;
   devices: string[];
-  durationSeconds: number;
-  movingSeconds: number;
-  distanceMeters: number;
-  elevationGainMeters: number;
-  meanPower: number;
-  weightedPower: number;
-  load: number;
-  meanHeartRate: number | null;
+  /** Absent, like the key and the details, on rows from before they existed. */
+  loadSource?: LoadSource;
+  analysisKey?: string;
+  details?: RideDetails;
   /** What the device said it cost, when it said anything. */
   reportedCalories: number | null;
-  decouplingPercent: number | null;
-  confidence: string;
   importedAt: string;
   /** "strava" when the server fetched the samples from Strava; absent or
    *  "file" for anything imported from a file. */
   source?: "file" | "strava";
   /** The matching Strava activity, when there is one. */
   stravaActivityId?: number | null;
+  /** Strava's own estimate of mean power, for rides without a meter. */
+  stravaAverageWatts?: number | null;
 }
 
 interface StreamRecord {
@@ -153,7 +152,11 @@ export interface SaveRideInput {
    * Where the ride came from. Omitted for a file import, which is recorded as
    * "file" while keeping any Strava link the replaced copy had.
    */
-  origin?: { source: "file" | "strava"; stravaActivityId: number | null };
+  origin?: {
+    source: "file" | "strava";
+    stravaActivityId: number | null;
+    stravaAverageWatts: number | null;
+  };
   /** Cached mean-maximal power curve for this ride. */
   curve?: Float32Array;
   summary: Omit<
@@ -170,6 +173,7 @@ export interface SaveRideInput {
     | "importedAt"
     | "source"
     | "stravaActivityId"
+    | "stravaAverageWatts"
   >;
 }
 
@@ -202,6 +206,9 @@ export async function saveRide({ ride, summary, curve, origin }: SaveRideInput):
         importedAt: existing?.importedAt ?? new Date().toISOString(),
         source: origin?.source ?? "file",
         stravaActivityId: origin ? origin.stravaActivityId : (existing?.stravaActivityId ?? null),
+        stravaAverageWatts: origin
+          ? origin.stravaAverageWatts
+          : (existing?.stravaAverageWatts ?? null),
       };
 
       rides.put(row);
@@ -267,7 +274,7 @@ export async function listCurves(): Promise<DatedCurve[]> {
 /** Change a stored ride's descriptive fields without touching its samples. */
 export async function updateRideDetails(
   id: string,
-  patch: Partial<Pick<RideSummary, "name" | "stravaActivityId">>,
+  patch: Partial<Pick<RideSummary, "name" | "stravaActivityId" | "stravaAverageWatts">>,
 ): Promise<void> {
   const db = await openDb();
   try {
@@ -275,6 +282,35 @@ export async function updateRideDetails(
       const rides = t.objectStore(RIDES);
       const existing = await wrap<RideSummary | undefined>(rides.get(id));
       if (existing) rides.put({ ...existing, ...patch });
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Replace a stored ride's derived figures, leaving what was recorded alone.
+ *
+ * Reads the row inside the transaction rather than taking one from the caller,
+ * so a rename or a deletion that landed while the ride was being analysed wins.
+ */
+export async function updateRideAnalysis(
+  id: string,
+  analysis: AnalysisSummary & { details: RideDetails },
+  curve: Float32Array,
+): Promise<void> {
+  const db = await openDb();
+  try {
+    await tx(db, [RIDES, CURVES], "readwrite", async (t) => {
+      const rides = t.objectStore(RIDES);
+      const existing = await wrap<RideSummary | undefined>(rides.get(id));
+      if (!existing) return;
+      rides.put({ ...existing, ...analysis });
+      t.objectStore(CURVES).put({
+        id,
+        localDate: existing.localDate,
+        watts: curve,
+      } satisfies CurveRecord);
     });
   } finally {
     db.close();

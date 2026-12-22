@@ -1,8 +1,9 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, ne, or } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { estimatePower } from "@/lib/analysis/power";
-import { computeRideMetrics } from "@/lib/analysis/metrics";
-import { toProfile, type RiderSettings } from "@/lib/rider-settings";
+import { analyseRide, analysisKey } from "@/lib/analysis/analyse";
+import type { AltitudeSource } from "@/lib/analysis/types";
+import type { RiderSettings } from "@/lib/rider-settings";
+import { analysisColumns } from "@/lib/rides/server-store";
 import { decodeStoredStreams } from "@/lib/sync/wire";
 
 /**
@@ -19,86 +20,64 @@ import { decodeStoredStreams } from "@/lib/sync/wire";
  * figures for the same ride: 106 W against 137 W, load 80 against 318. Both were
  * honestly computed; they were answers from different days.
  *
- * Running this after any settings change is what keeps one ride to one set of
- * numbers. It is deliberately a write-time job: recomputing on read would mean
+ * Every row records the model and settings it was derived with, so only rows
+ * where those have changed are touched, and a run cut short is finished by the
+ * next one. It is deliberately a write-time job: recomputing on read would mean
  * decoding a megabyte of samples per ride every time a list is drawn.
  */
 export interface RecomputeResult {
   recomputed: number;
   failed: number;
-  /** Rides left to do, when a limit was hit. */
-  remaining: number;
 }
 
 export async function recomputeRides(
   userId: string,
   settings: RiderSettings,
-  limit = 500,
+  { all = false, deadline = Infinity } = {},
 ): Promise<RecomputeResult> {
-  const rides = await db
-    .select({ id: schema.rides.id, altitudeSource: schema.rides.altitudeSource, speedIsDerived: schema.rides.speedIsDerived })
-    .from(schema.rides)
-    .where(eq(schema.rides.userId, userId));
+  const { rides, rideStreams } = schema;
+  const stale = or(isNull(rides.analysisKey), ne(rides.analysisKey, analysisKey(settings)));
+  const due = await db
+    .select({
+      id: rides.id,
+      altitudeSource: rides.altitudeSource,
+      speedIsDerived: rides.speedIsDerived,
+    })
+    .from(rides)
+    .where(and(eq(rides.userId, userId), all ? undefined : stale));
 
-  const profile = toProfile(settings);
-  const batch = rides.slice(0, limit);
   let recomputed = 0;
   let failed = 0;
-
-  for (const ride of batch) {
+  for (const ride of due) {
+    if (Date.now() >= deadline) break;
     try {
       const [row] = await db
         .select()
-        .from(schema.rideStreams)
-        .where(
-          and(eq(schema.rideStreams.rideId, ride.id), eq(schema.rideStreams.userId, userId)),
-        )
+        .from(rideStreams)
+        .where(and(eq(rideStreams.rideId, ride.id), eq(rideStreams.userId, userId)))
         .limit(1);
       if (!row) {
         failed++;
         continue;
       }
-
       const { streams, meta } = decodeStoredStreams(
         row,
-        ride.altitudeSource as "barometric" | "gps" | "dem",
+        ride.altitudeSource as AltitudeSource,
         ride.speedIsDerived,
       );
-      const { watts, confidence } = estimatePower(streams, meta, profile);
-      const metrics = computeRideMetrics({
-        watts,
-        time: streams.time,
-        distance: streams.distance,
-        altitude: streams.altitude,
-        heartrate: streams.heartrate,
-        paused: streams.paused,
-        ftp: profile.ftp,
-      });
-
+      // reportedCalories is not among these: it comes from the original file,
+      // so there is nothing here to re-derive it from.
       await db
-        .update(schema.rides)
+        .update(rides)
         .set({
-          // Everything an interpretation can touch. reportedCalories is
-          // deliberately absent: it comes from the original file, not from the
-          // samples, so there is nothing here to re-derive it from.
-          movingSeconds: Math.round(metrics.movingSeconds),
-          durationSeconds: Math.round(metrics.durationSeconds),
-          distanceMeters: metrics.distanceMeters,
-          elevationGainMeters: metrics.elevationGainMeters,
-          meanPower: metrics.meanPower,
-          weightedPower: metrics.weightedPower,
-          load: metrics.load,
-          meanHeartRate: metrics.meanHeartRate,
-          decouplingPercent: metrics.decoupling?.percent ?? null,
-          confidence: confidence.level,
+          ...analysisColumns(analyseRide(streams, meta, settings).summary),
           updatedAt: new Date(),
         })
-        .where(and(eq(schema.rides.id, ride.id), eq(schema.rides.userId, userId)));
+        .where(and(eq(rides.id, ride.id), eq(rides.userId, userId)));
       recomputed++;
     } catch {
       failed++;
     }
   }
-
-  return { recomputed, failed, remaining: Math.max(0, rides.length - batch.length) };
+  return { recomputed, failed };
 }

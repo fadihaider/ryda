@@ -24,6 +24,7 @@ export interface StravaSummaryActivity {
   manual?: boolean;
   trainer?: boolean;
   device_watts?: boolean;
+  average_watts?: number;
   device_name?: string;
 }
 

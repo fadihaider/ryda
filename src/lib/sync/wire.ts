@@ -1,3 +1,4 @@
+import type { CalorieSource, LoadSource } from "@/lib/analysis/metrics";
 import type { AltitudeSource, RideMeta, RideStreams } from "@/lib/analysis/types";
 
 /**
@@ -38,7 +39,11 @@ export interface WireStreams {
   channels: Partial<Record<ChannelName, string>>;
 }
 
-export interface WireRide {
+/**
+ * What a browser tells the server about a ride: what it was, never what it
+ * amounts to. The figures are derived from the samples on each side.
+ */
+export interface PushedRide {
   id: string;
   name: string;
   startedAt: string;
@@ -46,6 +51,12 @@ export interface WireRide {
   sport: string;
   hasMeasuredPower: boolean;
   devices: string[];
+  /** Calories the recording device computed, null when it recorded none. */
+  reportedCalories: number | null;
+}
+
+/** A stored ride, as the server lists it. */
+export interface WireRide extends PushedRide {
   durationSeconds: number;
   movingSeconds: number;
   distanceMeters: number;
@@ -53,21 +64,24 @@ export interface WireRide {
   meanPower: number;
   weightedPower: number;
   load: number;
+  loadSource: LoadSource;
   meanHeartRate: number | null;
-  /** Calories the recording device computed, null when it recorded none. */
-  reportedCalories?: number | null;
   decouplingPercent: number | null;
   confidence: string;
   sampleCount: number;
   altitudeSource: string;
   /** Mechanical work, derived from mean power and moving time. */
-  kilojoules?: number;
-  /** Dietary calories, from that work and a gross-efficiency assumption. */
-  calories?: number;
-  /** "file" or "strava" — where the samples came from. Set by the server. */
-  source?: string;
-  /** The matching Strava activity, when there is one. Set by the server. */
-  stravaActivityId?: number | null;
+  kilojoules: number;
+  /** Dietary calories: the device's own, or from that work. */
+  calories: number;
+  /** Which of the two `calories` is. The iOS app decodes this name. */
+  source: CalorieSource;
+  /** Where the samples came from. */
+  origin: "file" | "strava";
+  /** The matching Strava activity, when there is one. */
+  stravaActivityId: number | null;
+  /** Strava's own estimate of mean power, for rides without a meter. */
+  stravaAverageWatts: number | null;
 }
 
 function toBase64(view: ArrayBufferView): string {

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { AutoSync } from "@/components/auto-sync";
 import { SiteNav } from "@/components/site-nav";
 import { themeInitScript } from "@/lib/theme";
 import "./globals.css";
@@ -41,6 +42,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         />
       </head>
       <body className="min-h-full flex flex-col">
+        <AutoSync />
         <SiteNav />
         <div className="flex-1">{children}</div>
       </body>

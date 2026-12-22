@@ -1,10 +1,14 @@
-import { and, asc, desc, eq, inArray, max, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, max, ne, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { estimatePower } from "@/lib/analysis/power";
-import { computeRideMetrics } from "@/lib/analysis/metrics";
+import { analyseRide } from "@/lib/analysis/analyse";
 import { isCycling } from "@/lib/ingest/sport";
-import { toProfile, type RiderSettings } from "@/lib/rider-settings";
-import { findSameRides, loadRiderSettings, writeRide } from "@/lib/rides/server-store";
+import type { RiderSettings } from "@/lib/rider-settings";
+import {
+  analysisColumns,
+  findSameRides,
+  loadRiderSettings,
+  writeRide,
+} from "@/lib/rides/server-store";
 import { MIN_ANALYSABLE_METRES } from "@/lib/store/import";
 import { rideId } from "@/lib/store/rides";
 import {
@@ -12,6 +16,7 @@ import {
   RateLimitedError,
   StravaAuthError,
   StravaClient,
+  type StravaEffort,
   type TokenResponse,
 } from "./api";
 import {
@@ -114,6 +119,7 @@ async function recordActivities(
     elapsedSeconds: a.elapsed_time,
     deviceName: a.device_name ?? null,
     deviceWatts: a.device_watts === true,
+    averageWatts: a.average_watts ?? null,
     priority,
     // Walks never cost a streams request: they are settled the moment they
     // are listed. Nearly half a real history is not cycling.
@@ -135,6 +141,7 @@ async function recordActivities(
         elapsedSeconds: sql`excluded.elapsed_seconds`,
         deviceName: sql`excluded.device_name`,
         deviceWatts: sql`excluded.device_watts`,
+        averageWatts: sql`excluded.average_watts`,
         updatedAt: sql`excluded.updated_at`,
       },
     });
@@ -223,20 +230,10 @@ export async function importActivity(
     throw e;
   }
 
-  const profile = toProfile(settings);
-  const { watts, confidence } = estimatePower(parsed.streams, parsed.meta, profile);
-  const metrics = computeRideMetrics({
-    watts,
-    time: parsed.streams.time,
-    distance: parsed.streams.distance,
-    altitude: parsed.streams.altitude,
-    heartrate: parsed.streams.heartrate,
-    paused: parsed.streams.paused,
-    ftp: profile.ftp,
-  });
-  if (metrics.distanceMeters < MIN_ANALYSABLE_METRES) return "skipped";
+  const { summary } = analyseRide(parsed.streams, parsed.meta, settings);
+  if (summary.distanceMeters < MIN_ANALYSABLE_METRES) return "skipped";
 
-  const id = rideId(parsed.startedAt, metrics.durationSeconds);
+  const id = rideId(parsed.startedAt, summary.durationSeconds);
 
   // A re-import can land on a different id if Strava's trimming changed the
   // duration. The old copy would otherwise keep the activity id to itself.
@@ -253,6 +250,7 @@ export async function importActivity(
 
   await writeRide(
     {
+      ...analysisColumns(summary),
       id,
       userId,
       name: row.name,
@@ -264,17 +262,7 @@ export async function importActivity(
       speedIsDerived: parsed.streams.speedIsDerived === true,
       hasMeasuredPower: parsed.hasMeasuredPower,
       devices: parsed.devices,
-      durationSeconds: Math.round(metrics.durationSeconds),
-      movingSeconds: Math.round(metrics.movingSeconds),
-      distanceMeters: metrics.distanceMeters,
-      elevationGainMeters: metrics.elevationGainMeters,
-      meanPower: metrics.meanPower,
-      weightedPower: metrics.weightedPower,
-      load: metrics.load,
-      meanHeartRate: metrics.meanHeartRate,
       reportedCalories: null,
-      decouplingPercent: metrics.decoupling?.percent ?? null,
-      confidence: confidence.level,
       source: "strava",
       stravaActivityId: row.activityId,
       updatedAt: new Date(),
@@ -366,6 +354,83 @@ async function processQueue(client: StravaClient, settings: RiderSettings, deadl
 }
 
 // ---------------------------------------------------------------------------
+// Segment efforts
+// ---------------------------------------------------------------------------
+
+/** Strava can take a while to match a new ride to its segments. */
+const EFFORTS_SETTLE_MS = 2 * 86_400_000;
+
+async function importEfforts(client: StravaClient, row: QueueRow): Promise<void> {
+  const { segmentEfforts, stravaActivities } = schema;
+  let efforts: StravaEffort[] = [];
+  try {
+    efforts = await client.getEfforts(row.activityId);
+  } catch (e) {
+    if (!(e instanceof NotFoundError)) throw e;
+  }
+  // None yet is not none ever: leave a recent ride to be asked about again.
+  if (efforts.length === 0 && Date.now() - row.startedAt.getTime() < EFFORTS_SETTLE_MS) return;
+
+  const { userId, activityId } = row;
+  const done = db
+    .update(stravaActivities)
+    .set({ effortsSyncedAt: new Date() })
+    .where(and(eq(stravaActivities.userId, userId), eq(stravaActivities.activityId, activityId)));
+  if (efforts.length === 0) {
+    await done;
+    return;
+  }
+  const values = efforts.map((e) => ({
+    userId,
+    id: String(e.id),
+    activityId,
+    segmentId: String(e.segment.id),
+    name: e.segment.name,
+    city: e.segment.city ?? null,
+    distanceMeters: e.segment.distance,
+    meanGrade: e.segment.average_grade,
+    climbCategory: e.segment.climb_category ?? 0,
+    startedAtLocal: e.start_date_local,
+    elapsedSeconds: e.elapsed_time,
+    movingSeconds: e.moving_time,
+    meanHeartRate: e.average_heartrate ?? null,
+    maxHeartRate: e.max_heartrate ?? null,
+  }));
+  await db.batch([
+    db
+      .delete(segmentEfforts)
+      .where(and(eq(segmentEfforts.userId, userId), eq(segmentEfforts.activityId, activityId))),
+    db.insert(segmentEfforts).values(values).onConflictDoNothing(),
+    done,
+  ]);
+}
+
+/** Read the efforts of every ride that still lacks them, newest first. */
+async function processEfforts(client: StravaClient, deadline: number) {
+  const { stravaActivities } = schema;
+  const rows = await db
+    .select()
+    .from(stravaActivities)
+    .where(
+      and(
+        eq(stravaActivities.userId, client.userId),
+        inArray(stravaActivities.state, ["imported", "linked"]),
+        isNull(stravaActivities.effortsSyncedAt),
+      ),
+    )
+    .orderBy(desc(stravaActivities.startedAt));
+  for (const row of rows) {
+    if (Date.now() >= deadline) return;
+    try {
+      await importEfforts(client, row);
+    } catch (e) {
+      // One activity's trouble is not the others'; it is tried again next time.
+      if (e instanceof RateLimitedError || e instanceof StravaAuthError) throw e;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Batches
 // ---------------------------------------------------------------------------
 
@@ -434,6 +499,7 @@ export async function runBatch(userId: string, budgetMs: number): Promise<Strava
     if (connection.listComplete) await listRecent(client, userId);
     else await listHistory(client, connection, deadline);
     await processQueue(client, settings, deadline);
+    await processEfforts(client, deadline);
   } catch (e) {
     if (e instanceof RateLimitedError) pausedUntil = e.until;
     else error = e instanceof Error ? e.message : String(e);

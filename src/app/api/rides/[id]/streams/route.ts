@@ -1,15 +1,16 @@
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { estimatePower } from "@/lib/analysis/power";
-import { computeRideMetrics, energyFor } from "@/lib/analysis/metrics";
+import { analyseRide, type RideAnalysis } from "@/lib/analysis/analyse";
+import { energyFor } from "@/lib/analysis/metrics";
 import {
   HEART_RATE_ZONES,
   POWER_ZONES,
   movingOnly,
   zoneBreakdown,
 } from "@/lib/analysis/zones";
-import { DEFAULT_SETTINGS, sanitise, toProfile } from "@/lib/rider-settings";
+import { DEFAULT_SETTINGS, type RiderSettings } from "@/lib/rider-settings";
+import { savedRiderSettings } from "@/lib/rides/server-store";
 import { decodeStoredStreams, encodeChannel, type ChannelName } from "@/lib/sync/wire";
 import { decimationIndices, gather } from "@/lib/sync/decimate";
 
@@ -66,39 +67,13 @@ export async function GET(request: Request, context: RouteContext<"/api/rides/[i
   let analysis: AnalysisBlock | undefined;
 
   if (include.has("power")) {
-    const [saved] = await db
-      .select()
-      .from(schema.riderSettings)
-      .where(eq(schema.riderSettings.userId, user.id))
-      .limit(1);
-
-    const settings = saved
-      ? sanitise({
-          riderKg: saved.riderKg,
-          bikeKg: saved.bikeKg,
-          positionId: saved.positionId,
-          surfaceId: saved.surfaceId,
-          ftp: saved.ftp,
-          lthr: saved.lthr,
-          configured: saved.configured,
-        })
-      : DEFAULT_SETTINGS;
-
-    const profile = toProfile(settings);
-    const { watts, confidence } = estimatePower(streams, meta, profile);
+    const saved = await savedRiderSettings(user.id);
+    const settings = saved ?? DEFAULT_SETTINGS;
 
     // Metrics and zones come from the FULL series, before any decimation. This
     // is the whole argument for computing here: the numbers stay correct even
     // when the samples the phone receives are a tenth of the ride.
-    const metrics = computeRideMetrics({
-      watts,
-      time: streams.time,
-      distance: streams.distance,
-      altitude: streams.altitude,
-      heartrate: streams.heartrate,
-      paused: streams.paused,
-      ftp: profile.ftp,
-    });
+    const { watts, confidence, metrics } = analyseRide(streams, meta, settings);
 
     const movingWatts = movingOnly(watts, streams.distance, streams.time, streams.paused);
     const movingHr = streams.heartrate
@@ -187,10 +162,10 @@ export async function GET(request: Request, context: RouteContext<"/api/rides/[i
 
 interface AnalysisBlock {
   estimatedPower: Float32Array;
-  settings: ReturnType<typeof sanitise>;
+  settings: RiderSettings;
   settingsSource: "saved" | "default";
-  metrics: ReturnType<typeof computeRideMetrics>;
-  confidence: ReturnType<typeof estimatePower>["confidence"];
+  metrics: RideAnalysis["metrics"];
+  confidence: RideAnalysis["confidence"];
   zones: {
     power: ReturnType<typeof zoneBreakdown>;
     heartRate: ReturnType<typeof zoneBreakdown> | null;

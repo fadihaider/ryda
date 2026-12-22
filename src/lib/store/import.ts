@@ -1,10 +1,10 @@
-import { estimatePower } from "@/lib/analysis/power";
-import { computeRideMetrics } from "@/lib/analysis/metrics";
+import { analyseRide, analysisKey } from "@/lib/analysis/analyse";
+import { rideDetails } from "@/lib/analysis/details";
 import { buildPowerCurve } from "@/lib/analysis/curve";
 import { isCycling } from "@/lib/ingest/sport";
 import type { ParsedRide } from "@/lib/ingest/fit";
-import { toProfile, type RiderSettings } from "@/lib/rider-settings";
-import { saveRide, type SaveResult } from "./rides";
+import type { RiderSettings } from "@/lib/rider-settings";
+import { getStreams, listRides, saveRide, updateRideAnalysis, type SaveResult } from "./rides";
 
 /**
  * Turn a parsed file into a stored ride.
@@ -18,8 +18,6 @@ export async function importRide(
   ride: ParsedRide,
   settings: RiderSettings,
 ): Promise<SaveResult> {
-  const profile = toProfile(settings);
-
   // This is a ride analyser. Nearly half a real Strava export turned out to be
   // walks, and every one of them would otherwise be run through bicycle
   // physics and folded into the fitness curve as a meaningless number.
@@ -27,123 +25,64 @@ export async function importRide(
     throw new NotARideError(ride.sport);
   }
 
-  const { watts, confidence } = estimatePower(ride.streams, ride.meta, profile);
-
-  const metrics = computeRideMetrics({
-    watts,
-    time: ride.streams.time,
-    distance: ride.streams.distance,
-    altitude: ride.streams.altitude,
-    heartrate: ride.streams.heartrate,
-    paused: ride.streams.paused,
-    ftp: profile.ftp,
-  });
+  const { watts, summary } = analyseRide(ride.streams, ride.meta, settings);
 
   // A file can be a valid, correctly-typed ride and still contain nothing
   // analysable — a TCX recorded with a heart-rate strap alone has timestamps
   // and beats but no distance at all. Storing it puts a row of zeros in the
   // library and a zero-load day on the fitness curve.
-  if (metrics.distanceMeters < MIN_ANALYSABLE_METRES) {
+  if (summary.distanceMeters < MIN_ANALYSABLE_METRES) {
     throw new NoRideDataError(ride.name);
   }
 
-  // Cache the mean-maximal curve now so the power page is an element-wise max
-  // over small arrays instead of a re-scan of every ride's samples.
-  const curve = buildPowerCurve(watts).watts;
-
   return saveRide({
     ride,
-    curve,
+    // Cache the mean-maximal curve now so the power page is an element-wise max
+    // over small arrays instead of a re-scan of every ride's samples.
+    curve: buildPowerCurve(watts).watts,
     summary: {
-      durationSeconds: metrics.durationSeconds,
-      movingSeconds: metrics.movingSeconds,
-      distanceMeters: metrics.distanceMeters,
-      elevationGainMeters: metrics.elevationGainMeters,
-      meanPower: metrics.meanPower,
-      weightedPower: metrics.weightedPower,
-      load: metrics.load,
-      meanHeartRate: metrics.meanHeartRate,
+      ...summary,
+      details: rideDetails(ride.streams, settings),
       // The device's own figure when the file carried one. It models metabolic
       // cost from heart rate; everything derivable here is mechanical work.
       reportedCalories: ride.reported.calories ?? null,
-      decouplingPercent: metrics.decoupling?.percent ?? null,
-      confidence: confidence.level,
     },
   });
 }
 
 /**
- * Recompute every stored ride's metrics from its saved streams.
+ * Re-derive stored rides from their saved streams.
  *
  * Summaries are denormalised at import so the library and trend never touch
  * sample data — which means they go stale whenever the power model or the
- * rider's settings change. Re-importing the original files would work, but the
- * streams are already here, so asking someone to hunt down a year of .fit files
- * to pick up a bug fix would be absurd.
+ * rider's settings change. `all` re-derives everything; otherwise only rides
+ * whose figures came from another model or other settings.
  */
 export async function recomputeAll(
   settings: RiderSettings,
   onProgress?: (done: number, total: number) => void,
+  { all = true } = {},
 ): Promise<{ updated: number; failed: number }> {
-  const { listRides, getStreams, saveRide } = await import("./rides");
-  const rides = await listRides();
-  const profile = toProfile(settings);
+  const key = analysisKey(settings);
+  const rides = (await listRides()).filter((r) => all || r.analysisKey !== key);
   let updated = 0;
   let failed = 0;
 
   for (let i = 0; i < rides.length; i++) {
-    const summary = rides[i];
+    const row = rides[i];
     onProgress?.(i + 1, rides.length);
     try {
-      const stored = await getStreams(summary.id);
+      const stored = await getStreams(row.id);
       if (!stored) {
         failed++;
         continue;
       }
-      const { watts, confidence } = estimatePower(stored.streams, stored.meta, profile);
-      const metrics = computeRideMetrics({
-        watts,
-        time: stored.streams.time,
-        distance: stored.streams.distance,
-        altitude: stored.streams.altitude,
-        heartrate: stored.streams.heartrate,
-        paused: stored.streams.paused,
-        ftp: profile.ftp,
-      });
-
-      const curve = buildPowerCurve(watts).watts;
-      await saveRide({
-        curve,
-        // Re-deriving numbers must not change where the samples came from.
-        origin: {
-          source: summary.source ?? "file",
-          stravaActivityId: summary.stravaActivityId ?? null,
-        },
-        ride: {
-          streams: stored.streams,
-          meta: stored.meta,
-          name: summary.name,
-          startedAt: summary.startedAt,
-          sport: summary.sport,
-          hasMeasuredPower: summary.hasMeasuredPower,
-          devices: summary.devices,
-          gapSeconds: 0,
-          reported: {},
-        },
-        summary: {
-          durationSeconds: metrics.durationSeconds,
-          movingSeconds: metrics.movingSeconds,
-          distanceMeters: metrics.distanceMeters,
-          elevationGainMeters: metrics.elevationGainMeters,
-          meanPower: metrics.meanPower,
-          weightedPower: metrics.weightedPower,
-          load: metrics.load,
-          meanHeartRate: metrics.meanHeartRate,
-          reportedCalories: summary.reportedCalories,
-          decouplingPercent: metrics.decoupling?.percent ?? null,
-          confidence: confidence.level,
-        },
-      });
+      const { watts, summary } = analyseRide(stored.streams, stored.meta, settings);
+      await updateRideAnalysis(
+        row.id,
+        { ...summary, details: rideDetails(stored.streams, settings) },
+        buildPowerCurve(watts).watts,
+      );
       updated++;
     } catch {
       failed++;

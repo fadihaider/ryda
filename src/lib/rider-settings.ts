@@ -44,6 +44,13 @@ export interface RiderSettings {
    * most people, which is a whole zone.
    */
   lthr: number;
+  /** Highest heart rate the rider reaches, bpm. Zero when unknown, in which
+   *  case heart-rate load assumes the threshold sits at 90% of it. */
+  maxHr: number;
+  restingHr: number;
+  /** Selects the exponent in Banister's TRIMP, which was fitted separately for
+   *  men and women. Nothing else reads it. */
+  sex: "M" | "F";
   /**
    * False until the rider has actually entered their details.
    *
@@ -61,6 +68,9 @@ export const DEFAULT_SETTINGS: RiderSettings = {
   surfaceId: "road",
   ftp: 250,
   lthr: 0,
+  maxHr: 0,
+  restingHr: 55,
+  sex: "M",
   configured: false,
 };
 
@@ -121,6 +131,9 @@ export function sanitise(s: RiderSettings): RiderSettings {
     ftp: clamp(s.ftp, 50, 600, DEFAULT_SETTINGS.ftp),
     // Zero means "not set" and must survive the clamp, so it is checked first.
     lthr: s.lthr > 0 ? clamp(s.lthr, 90, 220, DEFAULT_SETTINGS.lthr) : 0,
+    maxHr: s.maxHr > 0 ? clamp(s.maxHr, 100, 230, DEFAULT_SETTINGS.maxHr) : 0,
+    restingHr: clamp(s.restingHr, 30, 80, DEFAULT_SETTINGS.restingHr),
+    sex: s.sex === "F" ? "F" : "M",
     configured: s.configured === true,
   };
 }

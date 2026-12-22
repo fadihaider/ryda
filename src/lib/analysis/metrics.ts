@@ -1,3 +1,4 @@
+import { heartRateLoad, movingHeartRate, type HeartProfile } from "./heart";
 import { rollingMeanTrailing, savitzkyGolay } from "./signal";
 
 /**
@@ -149,6 +150,8 @@ export function timeInZones(
   return buckets;
 }
 
+export type LoadSource = "heart-rate" | "power";
+
 export interface RideMetrics {
   durationSeconds: number;
   movingSeconds: number;
@@ -157,7 +160,12 @@ export interface RideMetrics {
   meanPower: number;
   weightedPower: number;
   intensity: number;
+  /** The ride's training load: from heart rate when there is enough of it and
+   *  a threshold to read it against, otherwise from power. */
   load: number;
+  loadSource: LoadSource;
+  powerLoad: number;
+  heartRateLoad: number | null;
   variability: number;
   kilojoules: number;
   meanHeartRate: number | null;
@@ -174,6 +182,8 @@ export interface ComputeMetricsInput {
   /** 1 where the sample was invented to fill a recording pause. */
   paused?: Uint8Array;
   ftp?: number;
+  /** Null or absent when the rider has set no threshold heart rate. */
+  heart?: HeartProfile | null;
 }
 
 /** Below this the bike is stopped, not riding slowly. Metres per second. */
@@ -250,7 +260,7 @@ function compact(
 }
 
 export function computeRideMetrics(input: ComputeMetricsInput): RideMetrics {
-  const { watts, time, distance, altitude, heartrate, paused, ftp } = input;
+  const { watts, time, distance, altitude, heartrate, paused, ftp, heart } = input;
   const n = watts.length;
   const resting = restingMask(distance, time, paused, n);
   const moving = compact(watts, heartrate, resting);
@@ -276,6 +286,14 @@ export function computeRideMetrics(input: ComputeMetricsInput): RideMetrics {
   let joules = 0;
   for (let i = 0; i < n; i++) joules += watts[i];
 
+  // Load is scaled by time actually ridden, not by wall-clock elapsed — a
+  // long lunch stop must not inflate the training cost of the ride.
+  const powerLoad = ftp ? load(movingSeconds || durationSeconds, wp, ftp) : 0;
+  const hrLoad =
+    heart && heartrate
+      ? heartRateLoad(movingHeartRate(heartrate, resting, paused), movingSeconds, heart)
+      : null;
+
   return {
     durationSeconds,
     movingSeconds,
@@ -284,9 +302,10 @@ export function computeRideMetrics(input: ComputeMetricsInput): RideMetrics {
     meanPower,
     weightedPower: wp,
     intensity: ftp ? intensity(wp, ftp) : 0,
-    // Load is scaled by time actually ridden, not by wall-clock elapsed — a
-    // long lunch stop must not inflate the training cost of the ride.
-    load: ftp ? load(movingSeconds || durationSeconds, wp, ftp) : 0,
+    load: hrLoad ?? powerLoad,
+    loadSource: hrLoad === null ? "power" : "heart-rate",
+    powerLoad,
+    heartRateLoad: hrLoad,
     variability: variability(wp, meanPower),
     kilojoules: joules / 1000,
     meanHeartRate: meanHr,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { libraryChanged } from "@/lib/store/library";
 import { listRides } from "@/lib/store/rides";
 import { fetchRemoteRides, sync, type SyncProgress, type SyncResult } from "@/lib/sync/client";
 import { reconcileSettings } from "@/lib/sync/settings";
@@ -38,6 +39,7 @@ export function SyncPanel() {
       const settings = await reconcileSettings();
       const outcome = await sync(settings, setProgress);
       setResult(outcome);
+      libraryChanged();
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "sync failed");

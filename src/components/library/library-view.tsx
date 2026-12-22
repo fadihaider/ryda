@@ -1,28 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { importFiles, recomputeAll, type ImportOutcome } from "@/lib/store/import";
-import { clearAll, deleteRide, listRides, type RideSummary } from "@/lib/store/rides";
+import { dismissRides } from "@/lib/store/dismissed";
+import { libraryChanged, useLibrary } from "@/lib/store/library";
+import { clearAll, deleteRide } from "@/lib/store/rides";
 import { DEFAULT_SETTINGS, loadSettings } from "@/lib/rider-settings";
 import { energyFor } from "@/lib/analysis/metrics";
 import { pushQuietly } from "@/lib/sync/client";
 
 export function LibraryView() {
-  const [rides, setRides] = useState<RideSummary[] | null>(null);
+  const { rides, updating } = useLibrary();
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
   const [dragging, setDragging] = useState(false);
   const [recomputing, setRecomputing] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const refresh = useCallback(() => {
-    listRides()
-      .then(setRides)
-      .catch(() => setRides([]));
-  }, []);
-
-  useEffect(refresh, [refresh]);
 
   const handleFiles = useCallback(
     async (files: File[]) => {
@@ -36,12 +30,12 @@ export function LibraryView() {
       );
       setProgress(null);
       setOutcome(result);
-      refresh();
+      libraryChanged();
       // Carry the new rides up straight away, so "imported" and "on my phone"
       // are the same event rather than two the rider has to connect.
       void pushQuietly(settings);
     },
-    [refresh],
+    [],
   );
 
   return (
@@ -49,7 +43,7 @@ export function LibraryView() {
       <header className="pb-5">
         <h1 className="text-xl font-medium tracking-tight text-ink">Library</h1>
         <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-ink-muted">
-          Rides are stored in this browser, not on a server. Drop a whole folder from
+          Rides are stored in this browser, and in your account when you are signed in. Drop a whole folder from
           a Strava bulk export — re-importing the same ride updates it rather than
           duplicating it.
         </p>
@@ -76,7 +70,9 @@ export function LibraryView() {
         <p className="text-[13px] text-ink-secondary">
           {progress
             ? `Importing ${progress.done} of ${progress.total}…`
-            : "Drop .fit or .gpx files here"}
+            : updating
+              ? `Updating figures, ${updating.done} of ${updating.total}…`
+              : "Drop .fit or .gpx files here"}
         </p>
         <div className="flex items-center gap-2">
           {rides && rides.length > 0 ? (
@@ -88,7 +84,7 @@ export function LibraryView() {
                 );
                 setRecomputing(null);
                 setOutcome({ added: 0, replaced: r.updated, skipped: [], failed: [] });
-                refresh();
+                libraryChanged();
               }}
               disabled={recomputing !== null || progress !== null}
               title="Re-run the power model and metrics over the rides already stored here"
@@ -157,8 +153,9 @@ export function LibraryView() {
                 return;
               }
               await clearAll();
+              dismissRides(rides.map((r) => r.id));
               setOutcome(null);
-              refresh();
+              libraryChanged();
             }}
             className="text-[12px] text-ink-muted transition-colors hover:text-[var(--status-critical)]"
           >
@@ -241,7 +238,8 @@ export function LibraryView() {
                       <button
                         onClick={async () => {
                           await deleteRide(r.id);
-                          refresh();
+                          dismissRides([r.id]);
+                          libraryChanged();
                         }}
                         aria-label={`Delete ${r.name}`}
                         className="text-[12px] text-ink-muted transition-colors hover:text-[var(--status-critical)]"

@@ -9,7 +9,8 @@ import {
   type PowerCurve,
 } from "@/lib/analysis/curve";
 import { elementwiseMax } from "@/lib/analysis/signal";
-import { listCurves, listRides, type DatedCurve } from "@/lib/store/rides";
+import { useLibrary } from "@/lib/store/library";
+import { listCurves, type DatedCurve } from "@/lib/store/rides";
 import { DEFAULT_SETTINGS, loadSettings, type RiderSettings } from "@/lib/rider-settings";
 import { PowerCurveChart, formatDuration, type CurveSeries } from "./power-curve-chart";
 
@@ -37,17 +38,16 @@ const MEASURED_HIGHLIGHTS = [5, 60, 300, 1200, 3600];
 export function PowerView() {
   const [curves, setCurves] = useState<DatedCurve[] | null>(null);
   const [settings, setSettings] = useState<RiderSettings>(DEFAULT_SETTINGS);
-  const [hasMeter, setHasMeter] = useState(false);
+  const { rides } = useLibrary();
+  const hasMeter = rides?.some((r) => r.hasMeasuredPower) ?? false;
 
   useEffect(() => {
     setSettings(loadSettings());
     listCurves()
       .then(setCurves)
       .catch(() => setCurves([]));
-    listRides()
-      .then((rides) => setHasMeter(rides.some((r) => r.hasMeasuredPower)))
-      .catch(() => setHasMeter(false));
-  }, []);
+    // The curves are rewritten with the rides, so read them again together.
+  }, [rides]);
 
   // Estimated power is only meaningful from a few minutes upward, so the curve
   // is trimmed rather than shown with a disclaimer nobody reads.
