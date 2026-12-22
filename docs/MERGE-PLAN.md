@@ -10,7 +10,7 @@ Claude's, on Fadi's standing instruction, and each is a decision record in the v
 | D1 | ryda is the base, keeps its name, and stays on Vercel + Neon at `ryda-nine.vercel.app`. |
 | D2 | `load` everywhere means the **primary load**: heart-rate load (hrTSS) when the ride has heart rate and a threshold HR is set, otherwise the power-based load. `load_source` says which. |
 | D3 | **Each side computes its own numbers.** The server never stores a browser's figures; it analyses the samples itself. |
-| D4 | An **analysis key** (model version + rider settings) is stored on every summary. A summary with another key is stale and is re-derived: in the browser before it is shown, on the server after a settings change and in the daily job. |
+| D4 | An **analysis key** (model version + rider settings) is stored on every summary. A summary with another key is stale and is re-derived: in the browser when the library is opened (the page says so while it runs), on the server after a settings change and in the daily job. |
 | D5 | Threshold HR, max HR, resting HR and sex are plain settings. The app suggests values from the rides; it never changes them on its own. cycla's rolling auto-threshold is not ported. |
 | D6 | Routes, heatmap, best efforts and peak heart rate live in the browser's ride summaries (compact track per ride). No server tables. |
 | D7 | Segments are server-side: `segment_efforts`, ids as text, keyed to the Strava activity and not to the ride id (which changes when a file replaces a Strava copy). |

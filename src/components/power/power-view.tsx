@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   CURVE_DURATIONS,
   estimateFtp,
@@ -9,8 +10,10 @@ import {
   type PowerCurve,
 } from "@/lib/analysis/curve";
 import { elementwiseMax } from "@/lib/analysis/signal";
+import { Key, Page, PageHeader, Panel, Stat, Stats, UpdatingNote } from "@/components/ui";
+import { day } from "@/lib/format";
 import { useLibrary } from "@/lib/store/library";
-import { listCurves, type DatedCurve } from "@/lib/store/rides";
+import { listCurves, type DatedCurve, type RideSummary } from "@/lib/store/rides";
 import { DEFAULT_SETTINGS, loadSettings, type RiderSettings } from "@/lib/rider-settings";
 import { PowerCurveChart, formatDuration, type CurveSeries } from "./power-curve-chart";
 
@@ -38,13 +41,15 @@ const MEASURED_HIGHLIGHTS = [5, 60, 300, 1200, 3600];
 export function PowerView() {
   const [curves, setCurves] = useState<DatedCurve[] | null>(null);
   const [settings, setSettings] = useState<RiderSettings>(DEFAULT_SETTINGS);
-  const { rides } = useLibrary();
+  const { rides, updating } = useLibrary();
   const hasMeter = rides?.some((r) => r.hasMeasuredPower) ?? false;
 
   useEffect(() => {
-    setSettings(loadSettings());
     listCurves()
-      .then(setCurves)
+      .then((c) => {
+        setCurves(c);
+        setSettings(loadSettings());
+      })
       .catch(() => setCurves([]));
     // The curves are rewritten with the rides, so read them again together.
   }, [rides]);
@@ -62,29 +67,31 @@ export function PowerView() {
     };
   }, [curves, floor]);
 
+  // Stable, because the chart is rebuilt whenever this changes.
+  const series = useMemo<CurveSeries[]>(() => {
+    if (!allTime) return [];
+    const all: CurveSeries = { label: "All time", colorToken: "--ch-power", watts: allTime.watts, dashed: true };
+    return recent
+      ? [{ label: "Last 90 days", colorToken: "--ch-hr", watts: recent.watts }, all]
+      : [all];
+  }, [allTime, recent]);
+
   if (curves === null) {
-    return <Shell><p className="text-[13px] text-ink-muted">Loading…</p></Shell>;
+    return <Page><p className="text-[13px] text-ink-muted">Loading…</p></Page>;
   }
 
   if (!allTime) {
     return (
-      <Shell>
-        <h1 className="text-xl font-medium tracking-tight text-ink">Power</h1>
-        <p className="mt-2 max-w-prose text-[13px] leading-relaxed text-ink-secondary">
+      <Page>
+        <PageHeader title="Power" />
+        <p className="max-w-prose text-[13px] leading-relaxed text-ink-secondary">
           Import some rides and this becomes your power-duration curve — the best
           you have ever held for every duration from five seconds to five hours,
           with the last 90 days drawn against your all-time best so you can see
           which part of the curve is actually moving.
         </p>
-      </Shell>
+      </Page>
     );
-  }
-
-  const series: CurveSeries[] = [
-    { label: "All time", colorToken: "--ch-power", watts: allTime.watts, dashed: true },
-  ];
-  if (recent) {
-    series.unshift({ label: "Last 90 days", colorToken: "--ch-hr", watts: recent.watts });
   }
 
   const ftp = estimateFtp(allTime);
@@ -92,67 +99,46 @@ export function PowerView() {
   const mass = settings.configured ? settings.riderKg : null;
 
   return (
-    <Shell>
-      <div className="flex flex-wrap items-end justify-between gap-3 pb-5">
-        <div>
-          <h1 className="text-xl font-medium tracking-tight text-ink">Power</h1>
-          <p className="mt-1 text-[13px] text-ink-muted">
-            Best mean power for every duration, across {curves.length} ride
-            {curves.length === 1 ? "" : "s"} · estimated, not measured
-          </p>
-        </div>
-      </div>
+    <Page>
+      <PageHeader title="Power">
+        Best mean power for every duration, across {curves.length} ride
+        {curves.length === 1 ? "" : "s"} · {hasMeter ? "measured where a meter was used, otherwise estimated" : "estimated, not measured"}
+      </PageHeader>
+      <UpdatingNote updating={updating} />
 
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-hairline bg-[var(--line-hairline)] sm:grid-cols-3 lg:grid-cols-5">
+      <Stats className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
         {(hasMeter ? MEASURED_HIGHLIGHTS : ESTIMATED_HIGHLIGHTS).map((d) => {
           const w = powerAt(allTime, d);
           return (
-            <div key={d} className="bg-surface-1 px-4 py-3">
-              <div className="text-[11px] uppercase tracking-wide text-ink-muted">
-                {formatDuration(d)}
-              </div>
-              <div className="mt-1 flex items-baseline gap-1">
-                <span className="figure-hero text-[22px] text-ink">
-                  {w > 0 ? Math.round(w) : "—"}
-                </span>
-                <span className="text-[12px] text-ink-muted">W</span>
-              </div>
-              {mass && w > 0 ? (
-                <div className="mt-0.5 text-[11px] text-ink-muted">
-                  {(w / mass).toFixed(2)} W/kg
-                </div>
-              ) : null}
-            </div>
+            <Stat
+              key={d}
+              label={formatDuration(d)}
+              value={w > 0 ? Math.round(w) : "—"}
+              unit="W"
+              hint={mass && w > 0 ? `${(w / mass).toFixed(2)} W/kg` : undefined}
+            />
           );
         })}
-      </div>
+      </Stats>
 
-      <div className="mt-5 overflow-hidden rounded-xl border border-hairline bg-surface-1">
-        <div className="flex flex-wrap items-center gap-4 border-b border-hairline px-4 py-3">
-          <span className="text-[12px] font-medium text-ink-secondary">
-            Power–duration curve
-          </span>
-          <div className="flex items-center gap-4">
-            {series.map((s) => (
-              <span key={s.label} className="flex items-center gap-1.5 text-[12px]">
-                <span
-                  aria-hidden
-                  className="h-0.5 w-4 rounded-full"
-                  style={{
-                    background: `var(${s.colorToken})`,
-                    opacity: s.dashed ? 0.6 : 1,
-                  }}
-                />
-                <span className="text-ink-muted">{s.label}</span>
-              </span>
-            ))}
-          </div>
-        </div>
-        <PowerCurveChart series={series} />
+      <div className="mt-5">
+        <Panel
+          title="Power–duration curve"
+          aside={
+            <div className="flex items-center gap-4">
+              {series.map((s) => (
+                <Key key={s.label} color={s.colorToken} label={s.label} />
+              ))}
+            </div>
+          }
+        >
+          <PowerCurveChart series={series} />
+        </Panel>
       </div>
 
       <div className="mt-5 grid gap-5 md:grid-cols-2">
-        <Card title="Threshold estimate">
+        <Panel title="Threshold estimate">
+          <div className="p-4">
           {ftp ? (
             <>
               <div className="flex items-baseline gap-1.5">
@@ -179,9 +165,11 @@ export function PowerView() {
           ) : (
             <p className="text-[13px] text-ink-muted">Not enough data yet.</p>
           )}
-        </Card>
+        </div>
+        </Panel>
 
-        <Card title="Critical power">
+        <Panel title="Critical power">
+          <div className="p-4">
           {cp ? (
             <>
               <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
@@ -219,8 +207,11 @@ export function PowerView() {
               Needs several hard efforts between two and fifteen minutes.
             </p>
           )}
-        </Card>
+        </div>
+        </Panel>
       </div>
+
+      <StravaComparison rides={rides} />
 
       <div className="mt-4 space-y-2 text-[12px] leading-relaxed text-ink-muted">
         <p>
@@ -243,22 +234,7 @@ export function PowerView() {
           </p>
         )}
       </div>
-    </Shell>
-  );
-}
-
-function Shell({ children }: { children: React.ReactNode }) {
-  return <div className="mx-auto w-full max-w-[1100px] px-6 py-8">{children}</div>;
-}
-
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="rounded-xl border border-hairline bg-surface-1 p-5">
-      <h2 className="text-[12px] font-medium uppercase tracking-wide text-ink-muted">
-        {title}
-      </h2>
-      <div className="mt-3">{children}</div>
-    </section>
+    </Page>
   );
 }
 
@@ -287,4 +263,66 @@ function daysAgo(days: number): string {
   d.setDate(d.getDate() - days);
   const pad = (v: number) => String(v).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Both figures are modelled, so this says how far apart two estimates sit and nothing about which is right. */
+function StravaComparison({ rides }: { rides: RideSummary[] | null }) {
+  const rows = useMemo(
+    () =>
+      (rides ?? [])
+        .filter((r) => !r.hasMeasuredPower && (r.stravaAverageWatts ?? 0) > 0 && r.meanPower > 0)
+        .sort((a, b) => b.localDate.localeCompare(a.localDate)),
+    [rides],
+  );
+  if (rows.length === 0) return null;
+
+  const ratios = rows.map((r) => r.meanPower / r.stravaAverageWatts!).sort((a, b) => a - b);
+  const mid = Math.floor(ratios.length / 2);
+  const median = ratios.length % 2 ? ratios[mid] : (ratios[mid - 1] + ratios[mid]) / 2;
+
+  return (
+    <div className="mt-5">
+      <Panel
+        title="Ryda against Strava"
+        aside={<Key label="Median Ryda ÷ Strava">{median.toFixed(2)}</Key>}
+        note="This compares two estimates and calibrates neither. Only a ride with a real power meter could say which is closer. Ryda's figure is the mean over moving time."
+      >
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Ryda and Strava mean power by ride"
+          className="max-h-72 overflow-auto"
+        >
+          <table className="w-full border-collapse text-[13px]">
+            <thead>
+              <tr className="bg-surface-2 text-right text-[11px] uppercase tracking-wide text-ink-muted">
+                <th scope="col" className="px-4 py-2 text-left font-medium">Ride</th>
+                <th scope="col" className="px-3 py-2 font-medium">Ryda W</th>
+                <th scope="col" className="px-3 py-2 font-medium">Strava W</th>
+                <th scope="col" className="px-4 py-2 font-medium">Ratio</th>
+              </tr>
+            </thead>
+            <tbody className="tabular-nums text-ink-secondary">
+              {rows.map((r) => (
+                <tr key={r.id} className="border-t border-hairline text-right">
+                  <td className="px-4 py-2 text-left">
+                    <Link
+                      href={{ pathname: "/ride", query: { id: r.id } }}
+                      className="text-ink hover:underline"
+                    >
+                      {r.name}
+                    </Link>
+                    <div className="text-[11px] text-ink-muted">{day(r.localDate)}</div>
+                  </td>
+                  <td className="px-3 py-2">{Math.round(r.meanPower)}</td>
+                  <td className="px-3 py-2">{Math.round(r.stravaAverageWatts!)}</td>
+                  <td className="px-4 py-2">{(r.meanPower / r.stravaAverageWatts!).toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+    </div>
+  );
 }

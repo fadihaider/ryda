@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { suggestHeartRates } from "@/lib/analysis/heart";
+import { useLibrary } from "@/lib/store/library";
+import { toLocalDate } from "@/lib/store/rides";
 import {
+  BOUNDS,
   POSITIONS,
   SURFACES,
   saveSettings,
@@ -55,6 +59,18 @@ export function RiderSettingsPanel({
 
   const totalKg = settings.riderKg + settings.bikeKg;
 
+  const { rides } = useLibrary();
+  const suggested = useMemo(
+    () =>
+      suggestHeartRates(
+        (rides ?? []).flatMap((r) =>
+          r.details ? [{ localDate: r.localDate, peakHr: r.details.peakHr }] : [],
+        ),
+        toLocalDate(new Date().toISOString()),
+      ),
+    [rides],
+  );
+
   return (
     <div ref={rootRef} className="relative">
       <button
@@ -73,7 +89,7 @@ export function RiderSettingsPanel({
       </button>
 
       {open ? (
-        <div className="absolute right-0 z-20 mt-2 w-[300px] rounded-xl border border-hairline bg-surface-1 p-4 shadow-[var(--shadow-pop)]">
+        <div className="fixed inset-x-4 top-16 z-20 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-hairline bg-surface-1 p-4 shadow-[var(--shadow-pop)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-[calc(100dvh-8rem)] sm:w-[300px]">
           <p className="text-[12px] leading-relaxed text-ink-secondary">
             {settings.configured
               ? "Power is modelled, so these values scale it directly. Mass and position matter more than anything else here."
@@ -82,55 +98,100 @@ export function RiderSettingsPanel({
 
           <div className="mt-4 space-y-3.5">
             <Field label="Rider" unit="kg">
-              <input
-                type="number"
-                min={30}
-                max={200}
+              <NumberInput
                 value={settings.riderKg}
-                onChange={(e) => update({ riderKg: Number(e.target.value) })}
-                className="w-20 rounded-md border border-hairline bg-surface-2 px-2 py-1 text-right text-[13px] text-ink tabular-nums"
+                bounds={BOUNDS.riderKg}
+                onCommit={(riderKg) => update({ riderKg })}
               />
             </Field>
 
             <Field label="Bike + kit" unit="kg">
-              <input
-                type="number"
-                min={3}
-                max={40}
-                step={0.5}
+              <NumberInput
                 value={settings.bikeKg}
-                onChange={(e) => update({ bikeKg: Number(e.target.value) })}
-                className="w-20 rounded-md border border-hairline bg-surface-2 px-2 py-1 text-right text-[13px] text-ink tabular-nums"
+                bounds={BOUNDS.bikeKg}
+                step={0.5}
+                onCommit={(bikeKg) => update({ bikeKg })}
               />
             </Field>
 
             <Field label="Threshold" unit="W">
-              <input
-                type="number"
-                min={50}
-                max={600}
+              <NumberInput
                 value={settings.ftp}
-                onChange={(e) => update({ ftp: Number(e.target.value) })}
-                className="w-20 rounded-md border border-hairline bg-surface-2 px-2 py-1 text-right text-[13px] text-ink tabular-nums"
+                bounds={BOUNDS.ftp}
+                onCommit={(ftp) => update({ ftp })}
               />
             </Field>
 
             <Field label="Threshold HR" unit="bpm">
-              <input
-                type="number"
-                min={0}
-                max={220}
-                value={settings.lthr || ""}
-                placeholder="—"
-                onChange={(e) => update({ lthr: Number(e.target.value) })}
-                className="w-20 rounded-md border border-hairline bg-surface-2 px-2 py-1 text-right text-[13px] text-ink tabular-nums"
+              <NumberInput
+                value={settings.lthr}
+                bounds={BOUNDS.lthr}
+                optional
+                onCommit={(lthr) => update({ lthr })}
               />
             </Field>
+            <Suggestion
+              bpm={suggested.lthr}
+              current={settings.lthr}
+              onUse={(lthr) => update({ lthr })}
+            />
             <p className="-mt-1 text-[11px] leading-relaxed text-ink-muted">
               Your average heart rate over a hard hour. Unlocks heart-rate zones,
-              which are measured rather than estimated — so on a bike with no power
+              which are measured rather than estimated, so on a bike with no power
               meter they are the more trustworthy half of this screen.
             </p>
+
+            <Field label="Maximum HR" unit="bpm">
+              <NumberInput
+                value={settings.maxHr}
+                bounds={BOUNDS.maxHr}
+                optional
+                onCommit={(maxHr) => update({ maxHr })}
+              />
+            </Field>
+            <Suggestion
+              bpm={suggested.maxHr}
+              current={settings.maxHr}
+              onUse={(maxHr) => update({ maxHr })}
+            />
+            <p className="-mt-1 text-[11px] leading-relaxed text-ink-muted">
+              Used for heart-rate load. Left blank, your threshold is taken as 90%
+              of it. A suggestion is the highest your rides show, so treat it as a
+              floor.
+            </p>
+
+            <Field label="Resting HR" unit="bpm">
+              <NumberInput
+                value={settings.restingHr}
+                bounds={BOUNDS.restingHr}
+                onCommit={(restingHr) => update({ restingHr })}
+              />
+            </Field>
+
+            <div>
+              <div className="text-[12px] text-ink-secondary">Heart-rate load formula</div>
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ["M", "Male"],
+                    ["F", "Female"],
+                  ] as const
+                ).map(([sex, label]) => (
+                  <button
+                    key={sex}
+                    onClick={() => update({ sex })}
+                    aria-pressed={settings.sex === sex}
+                    className={choice(settings.sex === sex)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">
+                The formula was fitted separately for men and women. Nothing else
+                uses this.
+              </p>
+            </div>
 
             <div>
               <div className="text-[12px] text-ink-secondary">Riding position</div>
@@ -140,12 +201,8 @@ export function RiderSettingsPanel({
                     key={p.id}
                     onClick={() => update({ positionId: p.id })}
                     title={p.hint}
-                    className={[
-                      "rounded-md border px-2 py-1.5 text-[12px] transition-colors",
-                      settings.positionId === p.id
-                        ? "border-[var(--brand)] bg-surface-2 text-ink"
-                        : "border-hairline bg-surface-2 text-ink-muted hover:text-ink-secondary",
-                    ].join(" ")}
+                    aria-pressed={settings.positionId === p.id}
+                    className={choice(settings.positionId === p.id)}
                   >
                     {p.label}
                   </button>
@@ -160,12 +217,8 @@ export function RiderSettingsPanel({
                   <button
                     key={s.id}
                     onClick={() => update({ surfaceId: s.id })}
-                    className={[
-                      "rounded-md border px-2 py-1.5 text-left text-[12px] transition-colors",
-                      settings.surfaceId === s.id
-                        ? "border-[var(--brand)] bg-surface-2 text-ink"
-                        : "border-hairline bg-surface-2 text-ink-muted hover:text-ink-secondary",
-                    ].join(" ")}
+                    aria-pressed={settings.surfaceId === s.id}
+                    className={`${choice(settings.surfaceId === s.id)} text-left`}
                   >
                     {s.label}
                   </button>
@@ -196,5 +249,90 @@ function Field({
         <span className="w-6 text-[11px] text-ink-muted">{unit}</span>
       </span>
     </label>
+  );
+}
+
+function choice(selected: boolean): string {
+  return [
+    "rounded-md border px-2 py-1.5 text-[12px] transition-colors",
+    selected
+      ? "border-[var(--brand)] bg-surface-2 text-ink"
+      : "border-hairline bg-surface-2 text-ink-muted hover:text-ink-secondary",
+  ].join(" ");
+}
+
+/**
+ * A number the rider types.
+ *
+ * What is being typed is held here as text and the setting is only written
+ * once it is a usable value: as soon as it is within bounds, or on leaving the
+ * field. Writing every keystroke stored "1" on the way to "105" and recomputed
+ * the ride with a 1 kg rider. An unusable entry is dropped on leaving, and an
+ * optional field may be emptied, which means unset.
+ */
+function NumberInput({
+  value,
+  bounds: [min, max],
+  step,
+  optional = false,
+  onCommit,
+}: {
+  value: number;
+  bounds: readonly [number, number];
+  step?: number;
+  optional?: boolean;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const commit = (text: string, leaving: boolean) => {
+    const n = text.trim() === "" ? (optional && leaving ? 0 : NaN) : Number(text);
+    const usable = (n >= min && n <= max) || (optional && leaving && n === 0);
+    if (usable && n !== value) onCommit(n);
+    if (leaving) setDraft(null);
+  };
+
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      placeholder="—"
+      value={draft ?? (value > 0 ? String(value) : "")}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        commit(e.target.value, false);
+      }}
+      onBlur={(e) => commit(e.target.value, true)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+      className="w-20 rounded-md border border-hairline bg-surface-2 px-2 py-1 text-right text-[13px] text-ink tabular-nums"
+    />
+  );
+}
+
+/** Offered, never applied by itself. */
+function Suggestion({
+  bpm,
+  current,
+  onUse,
+}: {
+  bpm: number | null;
+  current: number;
+  onUse: (bpm: number) => void;
+}) {
+  if (bpm === null || bpm === current) return null;
+  return (
+    <div className="-mt-1.5 flex items-center justify-end gap-2 text-[11px] text-ink-muted">
+      Your rides suggest {bpm} bpm
+      <button
+        onClick={() => onUse(bpm)}
+        className="rounded-md border border-hairline bg-surface-2 px-2 py-0.5 font-medium text-ink hover:bg-surface-3"
+      >
+        Use it
+      </button>
+    </div>
   );
 }

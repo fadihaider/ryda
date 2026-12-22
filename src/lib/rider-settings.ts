@@ -107,6 +107,16 @@ export function saveSettings(settings: RiderSettings): void {
   }
 }
 
+/** What each number may be. Zero is allowed as well where it means "not set". */
+export const BOUNDS = {
+  riderKg: [30, 200],
+  bikeKg: [3, 40],
+  ftp: [50, 600],
+  lthr: [90, 220],
+  maxHr: [100, 230],
+  restingHr: [30, 80],
+} as const;
+
 /**
  * Clamp to physically sensible ranges so a typo can't produce nonsense watts.
  *
@@ -117,22 +127,26 @@ export function saveSettings(settings: RiderSettings): void {
  * client last saved.
  */
 export function sanitise(s: RiderSettings): RiderSettings {
-  const clamp = (v: number, lo: number, hi: number, fallback: number) =>
-    Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+  const clamp = (field: keyof typeof BOUNDS) => {
+    const [lo, hi] = BOUNDS[field];
+    return Number.isFinite(s[field])
+      ? Math.min(hi, Math.max(lo, s[field]))
+      : DEFAULT_SETTINGS[field];
+  };
   return {
-    riderKg: clamp(s.riderKg, 30, 200, DEFAULT_SETTINGS.riderKg),
-    bikeKg: clamp(s.bikeKg, 3, 40, DEFAULT_SETTINGS.bikeKg),
+    riderKg: clamp("riderKg"),
+    bikeKg: clamp("bikeKg"),
     positionId: POSITIONS.some((p) => p.id === s.positionId)
       ? s.positionId
       : DEFAULT_SETTINGS.positionId,
     surfaceId: SURFACES.some((x) => x.id === s.surfaceId)
       ? s.surfaceId
       : DEFAULT_SETTINGS.surfaceId,
-    ftp: clamp(s.ftp, 50, 600, DEFAULT_SETTINGS.ftp),
+    ftp: clamp("ftp"),
     // Zero means "not set" and must survive the clamp, so it is checked first.
-    lthr: s.lthr > 0 ? clamp(s.lthr, 90, 220, DEFAULT_SETTINGS.lthr) : 0,
-    maxHr: s.maxHr > 0 ? clamp(s.maxHr, 100, 230, DEFAULT_SETTINGS.maxHr) : 0,
-    restingHr: clamp(s.restingHr, 30, 80, DEFAULT_SETTINGS.restingHr),
+    lthr: s.lthr > 0 ? clamp("lthr") : 0,
+    maxHr: s.maxHr > 0 ? clamp("maxHr") : 0,
+    restingHr: clamp("restingHr"),
     sex: s.sex === "F" ? "F" : "M",
     configured: s.configured === true,
   };

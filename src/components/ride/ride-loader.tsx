@@ -14,6 +14,7 @@ interface Loaded {
   startedAt: string;
   reportedCalories: number | null;
   stravaActivityId: number | null;
+  stravaAverageWatts: number | null;
 }
 
 /**
@@ -47,6 +48,7 @@ export function RideLoader() {
         startedAt: summary.startedAt,
         reportedCalories: summary.reportedCalories,
         stravaActivityId: summary.stravaActivityId ?? null,
+        stravaAverageWatts: summary.stravaAverageWatts ?? null,
       });
     })();
     return () => {
@@ -68,6 +70,7 @@ export function RideLoader() {
       startedAt={ride.startedAt}
       reportedCalories={ride.reportedCalories}
       stravaActivityId={ride.stravaActivityId}
+      stravaAverageWatts={ride.stravaAverageWatts}
     />
   );
 }

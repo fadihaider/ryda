@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { CursorStore, type Selection } from "@/lib/cursor-store";
 import { estimatePower } from "@/lib/analysis/power";
-import { heartProfile } from "@/lib/analysis/heart";
+import { detectClimbs } from "@/lib/analysis/climbs";
+import { heartProfile, type HeartProfile } from "@/lib/analysis/heart";
 import { computeRideMetrics } from "@/lib/analysis/metrics";
 import type { RideMeta, RideStreams } from "@/lib/analysis/types";
 import {
@@ -19,9 +20,12 @@ import { RiderSettingsPanel } from "./rider-settings-panel";
 import { RideMapLoader } from "./map-loader";
 import { StreamChart } from "./stream-chart";
 import { buildPauseAxis } from "@/lib/analysis/pause-axis";
+import { ClimbPanel } from "./climb-panel";
 import { ConfidenceChip } from "./confidence-chip";
 import { StatRow } from "./stat-row";
 import { ZonePanel } from "./zone-panel";
+import { Segmented } from "@/components/ui";
+import { hours } from "@/lib/format";
 
 /**
  * Work capacity above threshold, joules.
@@ -58,6 +62,8 @@ export interface RideViewProps {
   reportedCalories?: number | null;
   /** The matching Strava activity, for a link back to it. */
   stravaActivityId?: number | null;
+  /** Strava's estimate of mean power, when it made one. */
+  stravaAverageWatts?: number | null;
 }
 
 export function RideView({
@@ -67,6 +73,7 @@ export function RideView({
   startedAt,
   reportedCalories,
   stravaActivityId,
+  stravaAverageWatts,
 }: RideViewProps) {
   const [xIsDistance, setXIsDistance] = useState(false);
   const [mapChannel, setMapChannel] = useState<ChannelKey>("power");
@@ -96,20 +103,20 @@ export function RideView({
   // Selecting a range recomputes every statistic for just that range. This is
   // the thing that makes a ride analyser feel alive, and Strava has no
   // equivalent.
-  const metrics = useMemo(() => {
-    const from = selection?.from ?? 0;
-    const to = selection ? selection.to + 1 : meta.n;
-    return computeRideMetrics({
-      watts: power.watts.subarray(from, to),
-      time: streams.time.subarray(from, to),
-      distance: streams.distance.subarray(from, to),
-      altitude: streams.altitude.subarray(from, to),
-      heartrate: streams.heartrate?.subarray(from, to),
-      paused: streams.paused?.subarray(from, to),
-      ftp,
-      heart: heartProfile(settings),
-    });
-  }, [power.watts, streams, meta.n, selection, ftp, settings]);
+  const heart = useMemo(() => heartProfile(settings), [settings]);
+  const wholeRide = useMemo(
+    () => rangeMetrics(streams, power.watts, 0, meta.n, ftp, heart),
+    [streams, power.watts, meta.n, ftp, heart],
+  );
+  const metrics = useMemo(
+    () =>
+      selection
+        ? rangeMetrics(streams, power.watts, selection.from, selection.to + 1, ftp, heart)
+        : wholeRide,
+    [selection, wholeRide, streams, power.watts, ftp, heart],
+  );
+
+  const climbs = useMemo(() => detectClimbs(streams, power.watts), [streams, power.watts]);
 
   const mapValues =
     mapChannel === "power"
@@ -175,7 +182,7 @@ export function RideView({
               <>
                 {" · "}
                 <span className="text-ink-secondary">
-                  showing a {formatDuration(selection.to - selection.from)} selection
+                  showing a {hours(selection.to - selection.from)} selection
                 </span>
               </>
             ) : null}
@@ -192,6 +199,7 @@ export function RideView({
           ) : null}
           <RiderSettingsPanel settings={settings} onChange={setSettings} />
           <Segmented
+            label="Horizontal axis"
             options={[
               { value: "time", label: "Time" },
               { value: "distance", label: "Distance" },
@@ -207,6 +215,7 @@ export function RideView({
         ftp={ftp}
         riderKg={settings.configured ? settings.riderKg : undefined}
         reportedCalories={reportedCalories}
+        hasMeasuredPower={streams.power !== undefined}
       />
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
@@ -214,6 +223,7 @@ export function RideView({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-3">
             <span className="text-[12px] font-medium text-ink-secondary">Route</span>
             <Segmented
+              label="Route colour"
               options={MAP_CHANNELS.map((c) => ({ value: c.key, label: c.label }))}
               value={mapChannel}
               onChange={(v) => setMapChannel(v as ChannelKey)}
@@ -336,8 +346,30 @@ export function RideView({
         />
       </div>
 
+      <div className="mt-5">
+        <ClimbPanel
+          climbs={climbs}
+          selection={selection}
+          onSelect={setSelection}
+          hasMeasuredPower={streams.power !== undefined}
+        />
+      </div>
+
       <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2">
         <ConfidenceChip confidence={power.confidence} />
+        {stravaAverageWatts && streams.power === undefined ? (
+          <span className="text-[12px] text-ink-muted">
+            Mean power over moving time:{" "}
+            <span className="text-ink-secondary tabular-nums">
+              {Math.round(wholeRide.meanPower)} W
+            </span>{" "}
+            by Ryda&apos;s estimate,{" "}
+            <span className="text-ink-secondary tabular-nums">
+              {Math.round(stravaAverageWatts)} W
+            </span>{" "}
+            by Strava&apos;s. Both are estimates; neither is measured.
+          </span>
+        ) : null}
         <span className="text-[12px] text-ink-muted">
           {wBalance.maxDepletion > W_PRIME_VISIBLE_DEPLETION ? (
             <>
@@ -357,34 +389,24 @@ export function RideView({
   );
 }
 
-function Segmented<T extends string>({
-  options,
-  value,
-  onChange,
-}: {
-  options: { value: T; label: string }[];
-  value: T;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div className="inline-flex rounded-lg border border-hairline bg-surface-2 p-0.5">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          onClick={() => onChange(o.value)}
-          aria-pressed={value === o.value}
-          className={[
-            "rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
-            value === o.value
-              ? "bg-surface-1 text-ink shadow-[var(--shadow-card)]"
-              : "text-ink-muted hover:text-ink-secondary",
-          ].join(" ")}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
+function rangeMetrics(
+  streams: RideStreams,
+  watts: Float32Array,
+  from: number,
+  to: number,
+  ftp: number,
+  heart: HeartProfile | null,
+) {
+  return computeRideMetrics({
+    watts: watts.subarray(from, to),
+    time: streams.time.subarray(from, to),
+    distance: streams.distance.subarray(from, to),
+    altitude: streams.altitude.subarray(from, to),
+    heartrate: streams.heartrate?.subarray(from, to),
+    paused: streams.paused?.subarray(from, to),
+    ftp,
+    heart,
+  });
 }
 
 function formatDate(iso: string): string {
@@ -394,10 +416,4 @@ function formatDate(iso: string): string {
     month: "long",
     year: "numeric",
   });
-}
-
-function formatDuration(seconds: number): string {
-  const m = Math.round(seconds / 60);
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 }

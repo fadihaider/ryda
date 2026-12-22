@@ -1,4 +1,6 @@
 import { energyFor, type RideMetrics } from "@/lib/analysis/metrics";
+import { clock } from "@/lib/format";
+import { Stat, Stats } from "@/components/ui";
 
 /**
  * The headline numbers. Every one of these recomputes when a range is selected,
@@ -9,16 +11,25 @@ export function StatRow({
   ftp,
   riderKg,
   reportedCalories,
+  hasMeasuredPower,
 }: {
   metrics: RideMetrics;
   ftp: number;
   riderKg?: number;
   reportedCalories?: number | null;
+  hasMeasuredPower: boolean;
 }) {
   // The device's own figure when the file carried one, otherwise derived from
   // work. The hint says which, because they answer different questions and
   // differ by roughly a factor of two on the same ride.
   const energy = energyFor(reportedCalories, metrics.meanPower, metrics.movingSeconds);
+  // Where the load came from comes first: this row truncates from the end.
+  const loadHint =
+    metrics.loadSource === "heart-rate"
+      ? `from heart rate · ${Math.round(metrics.powerLoad)} by power`
+      : hasMeasuredPower
+        ? "from power"
+        : "from estimated power";
   const stats: { label: string; value: string; unit?: string; hint?: string }[] = [
     {
       label: "Distance",
@@ -30,7 +41,7 @@ export function StatRow({
       value: Math.round(metrics.elevationGainMeters).toLocaleString("en-GB"),
       unit: "m",
     },
-    { label: "Moving", value: formatClock(metrics.movingSeconds) },
+    { label: "Moving", value: clock(metrics.movingSeconds) },
     {
       label: "Weighted power",
       value: Math.round(metrics.weightedPower).toString(),
@@ -45,7 +56,7 @@ export function StatRow({
     {
       label: "Load",
       value: Math.round(metrics.load).toString(),
-      hint: "100 = one hour at threshold",
+      hint: loadHint,
     },
     {
       label: "Energy",
@@ -83,30 +94,10 @@ export function StatRow({
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-hairline bg-[var(--line-hairline)] sm:grid-cols-3 lg:grid-cols-9">
+    <Stats className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-9">
       {stats.map((s) => (
-        <div key={s.label} className="bg-surface-1 px-4 py-3">
-          <div className="text-[11px] uppercase tracking-wide text-ink-muted">
-            {s.label}
-          </div>
-          <div className="mt-1 flex items-baseline gap-1">
-            <span className="figure-hero text-[22px] text-ink">{s.value}</span>
-            {s.unit ? <span className="text-[12px] text-ink-muted">{s.unit}</span> : null}
-          </div>
-          {s.hint ? (
-            <div className="mt-0.5 truncate text-[11px] text-ink-muted">{s.hint}</div>
-          ) : null}
-        </div>
+        <Stat key={s.label} {...s} />
       ))}
-    </div>
+    </Stats>
   );
-}
-
-function formatClock(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
-  return `${m}:${String(sec).padStart(2, "0")}`;
 }

@@ -69,8 +69,9 @@ export function Plot({
         padding: [10, 28, 0, 0],
         cursor: { y: false, points: { show: false }, drag: { x: false, y: false } },
         scales: {
-          // Room for half a bar, or a lone dot, at either end.
-          x: { time: true, range: (_u, min, max) => pad(min, max) },
+          // Room for half a bar at either end. Taken from the data and not from
+          // the arguments, because uPlot stretches a single day to years.
+          x: { time: true, range: () => pad(x[0], x[x.length - 1]) },
           y: { range: (_u, min, max) => (min == null ? [0, 1] : (yRange?.(min, max) ?? spread(min, max))) },
         },
         axes: [

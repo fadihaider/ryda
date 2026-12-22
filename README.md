@@ -3,9 +3,9 @@
 Ride analysis for people without a power meter.
 
 Strava is where the rides live and where the social layer is. Ryda is the analysis
-layer that should sit on top of them: estimated power modelled from physics,
-training load that survives scrutiny, a route you can scrub, and a fitness curve
-built from your whole history.
+layer that should sit on top of them: training load from your heart rate, estimated
+power modelled from physics, a route you can scrub, and a fitness curve built from
+your whole history.
 
 It reads your files, and it syncs from the Strava API. The API sync breaks
 Strava's API Policy, and that was decided knowingly for a private, single-user
@@ -20,11 +20,14 @@ deployment — see [Strava: files, and the API](#strava-files-and-the-api).
 - Import `.fit`, `.gpx` and `.tcx`, gzipped or not, straight from a Strava bulk export
 - Strava sync on the server — a webhook for new rides, a daily job and an account-page button for the history backfill. A file always replaces Strava's copy of the same ride
 - Ride screen — route map coloured by any channel, synchronised charts, scrub, drag-select a range and every statistic recomputes for it
-- Time in power and heart-rate zones, and a W′ balance trace
+- Time in power and heart-rate zones, a W′ balance trace, and the climbs
 - Library — bulk import, deduplication, delete, recompute
-- Trend — fitness / fatigue / form, ramp rate, consistency
-- Power — mean-maximal curve, best efforts, FTP estimate, critical power and W′
-- Accounts, and two-way sync between the browser and Postgres
+- Trend — fitness / fatigue / form, ramp rate, consistency; weekly volume and heart-rate zones; efficiency, peak heart rate and fastest distances
+- Power — mean-maximal curve, best efforts, FTP estimate, critical power and W′, and the estimate beside Strava's
+- Routes — rides grouped by the course they followed, with every attempt and a two-ride comparison
+- Segments — your efforts on Strava's segments, kept on the server because only the API has them
+- Heatmap — everywhere you have ridden
+- Accounts, and two-way sync between the browser and Postgres, on opening the site and on request
 - A JSON API with bearer-token auth, including a single-request summary endpoint for a native widget
 - Light and dark themes
 
@@ -62,7 +65,7 @@ wired up.
 | script | |
 |---|---|
 | `npm run dev` | dev server |
-| `npm test` | unit tests (118) |
+| `npm test` | unit tests (176) |
 | `npm run audit:power -- <strava-export-dir>` | cross-check the estimator against Strava's own |
 | `npm run db:migrate` | apply migrations (reads `.env.local`) |
 | `npm run typecheck` | `tsc --noEmit` |
@@ -124,12 +127,13 @@ account page ─────▶ /api/strava/sync ────┘                
 ```
 
 Reads are capped at 100 per 15 minutes and 1,000 a day. Listing costs one
-request per 200 activities and each ride costs one more for its streams, so the
-history is listed in full first and `strava_activities` becomes the work queue.
+request per 200 activities and each ride costs two more, for its streams and for
+its segment efforts, so the history is listed in full first and `strava_activities` becomes the work queue.
 Walks are settled at listing time and never cost a request. The client stops a
 few requests short of each limit and records when it may resume; new rides jump
-the backfill queue. The daily job (Hobby crons run once a day) does about 90
-rides a night; the account page's button runs batches back to back while it is
+the backfill queue. Efforts are read last, and a ride without any is asked about
+again for two days, because Strava matches segments some time after an upload. The
+daily job (Hobby crons run once a day) does about 90 requests a night; the account page's button runs batches back to back while it is
 open.
 
 ---
@@ -220,6 +224,21 @@ would close it by fitting CdA and Crr by least squares against measured watts.
 
 ---
 
+## Training load
+
+Load comes from **heart rate** whenever a ride has it and the rider has set a
+threshold heart rate, and from estimated power otherwise. Heart rate is measured;
+the power is a model with an open scale. Both are on the same footing, 100 being
+an hour at threshold, so they can share one fitness curve, and every ride says
+which it used (`loadSource`).
+
+Heart rate is filtered for strap dropouts first, and a ride where less than half
+of the moving time has a usable reading falls back to power. The app suggests a
+threshold and a maximum from the rides themselves, but never applies them: a
+suggestion is only as hard as the hardest ride behind it.
+
+---
+
 ## Metric names
 
 The algorithms here are the published ones. The names are deliberately not.
@@ -231,7 +250,8 @@ not. GoldenCheetah renamed its equivalent to *IsoPower* despite being GPL.
 |---|---|
 | 30 s rolling mean → 4th power → mean → 4th root | Weighted Power |
 | Weighted Power ÷ FTP | Intensity |
-| `hours × Intensity² × 100` | Load |
+| `hours × Intensity² × 100` | Load, without heart rate |
+| Banister TRIMP ÷ TRIMP of an hour at threshold heart rate × 100 | Load, with heart rate |
 | 42-day and 7-day EWMA of Load, and their difference | Fitness / Fatigue / Form |
 
 ---
@@ -259,8 +279,14 @@ browser  ──push summary + streams──▶  Postgres  ──▶  GET /api/su
 Rides the server fetched from Strava are the server's to manage: a browser
 never uploads one back, and drops its copy when the server no longer has it.
 
-Rides pulled down are re-analysed locally rather than trusted from the wire: the
-rider's mass and threshold live on the device, and the model itself changes.
+**Neither side takes the other's word for a number.** The browser and the server
+each derive a ride's figures from its samples, with the same code (`analyseRide`),
+and a browser only ever sends what the server cannot derive: samples, names, and
+the calories a device recorded. Every summary carries a key naming the model and
+the settings behind it; when either changes the summary is stale, and is derived
+again when the library is next opened, or by the server on a settings change and
+in the daily job.
+
 Streams travel as base64 of their raw buffers, because 20,000 samples as JSON
 text is roughly six times the bytes and parses one token at a time.
 
@@ -273,7 +299,9 @@ first rider's ride to the second account.
 Notable decisions:
 
 - **Metrics are denormalised at import.** A season is tens of millions of
-  samples; the library and trend never touch them.
+  samples; the library and trend never touch them. The browser's copy also holds
+  the route as a simplified polyline, a kilobyte or two, which is what the
+  heatmap and the route grouping read.
 - **Mean-maximal curves are cached per ride.** The season envelope is an
   element-wise max over ~1 KB arrays, not a re-scan of raw streams.
 - **Sample channels are typed arrays**, stored as `bytea` in Postgres. One row
@@ -305,7 +333,7 @@ the module worker rejects the MIME type, and the map silently never loads.
 npm test
 ```
 
-118 tests. The interesting ones are regressions pinning bugs that failed
+176 tests. The interesting ones are regressions pinning bugs that failed
 *silently* and produced plausible numbers:
 
 - Raw altitude summing reports 770 m of climbing on a ride with 22 m of relief
@@ -329,10 +357,14 @@ and the phone together. Sign-in returns the bearer token.
 |---|---|
 | `POST /api/auth/sign-in/email` | returns `{ token, user }` |
 | `GET /api/rides` | summaries, newest first |
-| `POST /api/rides` | store one ride; idempotent on its id |
+| `POST /api/rides` | store one ride with its samples, idempotent on its id; without samples, correct a stored ride's name or device calories |
+| `POST /api/rides/recompute` | derive every ride's figures again |
+| `GET, PUT /api/rider-settings` | the rider's numbers; a PUT merges over what is saved |
 | `DELETE /api/rides?id=` | 404s if it isn't yours |
 | `GET /api/rides/:id/streams` | base64 sample channels |
 | `GET /api/summary` | fitness, fatigue, form, ramp rate, last ride |
+| `GET /api/segments` | Strava segments ridden, most ridden first |
+| `GET /api/segments/:id` | one segment, with every effort on it |
 | `GET /api/strava/connect` | start Strava authorisation (browser redirect) |
 | `GET /api/strava/status` | connection and backfill progress |
 | `POST /api/strava/sync` | run one batch now (≤45 s) |
