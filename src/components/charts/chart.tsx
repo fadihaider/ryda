@@ -112,8 +112,10 @@ export function Chart(props: ChartProps) {
         x: {
           time: !!xTime,
           range: xTime
-            ? (_u, min, max) => {
-                // uPlot stretches a single day to years, so it gets room too.
+            ? (u, min, max) => {
+                // uPlot has already stretched a single day to years; go back to the day.
+                const days = u.data[0];
+                if (days.length === 1) min = max = days[0];
                 const by = wide || min === max ? Math.max(3 * DAY, (max - min) * 0.02) : 0;
                 return [min - by, max + by];
               }

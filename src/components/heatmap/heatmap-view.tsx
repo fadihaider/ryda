@@ -62,7 +62,7 @@ export function HeatmapView() {
 
   return (
     <Page>
-      <PageHeader title="Heatmap" sub={tracked.length ? `${shown.length} outdoor rides · ${km(distance, 0)} km` : undefined}>
+      <PageHeader title="Heatmap" sub={tracked.length ? `${shown.length} outdoor ${shown.length === 1 ? "ride" : "rides"} · ${km(distance, 0)} km` : undefined}>
         {years.length > 1 ? (
           <select aria-label="Year" value={year} onChange={(e) => setYear(e.target.value)}>
             <option value="all">All years</option>

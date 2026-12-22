@@ -164,7 +164,7 @@ export function LibraryView() {
           title="Rides"
           sub={
             rides
-              ? `${rows.length.toLocaleString("en-GB")} rides · ${km(totals.d, 0)} km · ${Math.round(totals.t / 3600)} h · ${Math.round(totals.e).toLocaleString("en-GB")} m`
+              ? `${rows.length.toLocaleString("en-GB")} ${rows.length === 1 ? "ride" : "rides"} · ${km(totals.d, 0)} km · ${Math.round(totals.t / 3600)} h · ${Math.round(totals.e).toLocaleString("en-GB")} m`
               : undefined
           }
         >
