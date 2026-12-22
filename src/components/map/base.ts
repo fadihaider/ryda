@@ -1,13 +1,6 @@
-import { setWorkerUrl, type LngLatBoundsLike } from "maplibre-gl";
-
-/**
- * OpenFreeMap: no API key, no account, no request cap, commercial use allowed.
- * Kept in an env var because the public instance is donation-funded — if it
- * ever goes away, their weekly planet dumps can be self-hosted at the same
- * style paths without touching this file.
- */
-const TILE_BASE =
-  process.env.NEXT_PUBLIC_MAP_STYLE_BASE ?? "https://tiles.openfreemap.org/styles";
+import { Map as MlMap, NavigationControl, setWorkerUrl, type LngLatBoundsLike } from "maplibre-gl";
+import type { Theme } from "@/lib/theme";
+import { mapStyle } from "./style";
 
 /**
  * Point MapLibre at a worker we serve ourselves.
@@ -21,18 +14,53 @@ const TILE_BASE =
  */
 setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
-export function isDark(): boolean {
-  if (typeof document === "undefined") return true;
-  const attr = document.documentElement.getAttribute("data-theme");
-  if (attr === "dark") return true;
-  if (attr === "light") return false;
-  return !window.matchMedia("(prefers-color-scheme: light)").matches;
+/**
+ * Every map in the app: same basemap, zoom buttons top left, no rotation, and
+ * the page's own scroll left alone until the rider clicks into the map.
+ *
+ * Null when the browser cannot do WebGL2, so callers can say so. Draw on
+ * `style.load`, which comes before any basemap tile does.
+ */
+export function createMap(
+  container: HTMLElement,
+  theme: Theme,
+  bounds: LngLatBoundsLike | undefined,
+  padding = 16,
+): MlMap | null {
+  let map: MlMap;
+  try {
+    map = new MlMap({
+      container,
+      style: mapStyle(theme),
+      bounds,
+      fitBoundsOptions: { padding },
+      // The tile source carries the attribution it requires.
+      attributionControl: { compact: true },
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+      maxZoom: 18,
+      fadeDuration: 0,
+    });
+  } catch (e) {
+    console.warn("map unavailable:", e);
+    return null;
+  }
+  map.touchZoomRotate.disableRotation();
+  map.keyboard.disableRotation();
+  map.addControl(new NavigationControl({ showCompass: false }), "top-left");
+  map.scrollZoom.disable();
+  map.on("click", () => map.scrollZoom.enable());
+
+  // Exposed so scripts/capture.mjs can wait for tiles instead of guessing at a
+  // sleep duration. Development only — never shipped to production.
+  if (process.env.NODE_ENV !== "production") {
+    (window as unknown as { __rydaMap?: MlMap }).__rydaMap = map;
+  }
+  return map;
 }
 
-/** The basemap for the current theme. */
-export function mapStyle(): string {
-  return `${TILE_BASE}/${isDark() ? "dark" : "positron"}`;
-}
+export const MAP_UNAVAILABLE = "Map unavailable: this browser has WebGL turned off";
 
 export function boundsOf(coords: [number, number][]): LngLatBoundsLike {
   let minLng = Infinity;

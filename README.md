@@ -18,18 +18,19 @@ deployment — see [Strava: files, and the API](#strava-files-and-the-api).
 **Working**
 
 - Import `.fit`, `.gpx` and `.tcx`, gzipped or not, straight from a Strava bulk export
-- Strava sync on the server — a webhook for new rides, a daily job and an account-page button for the history backfill. A file always replaces Strava's copy of the same ride
-- Ride screen — route map coloured by any channel, synchronised charts, scrub, drag-select a range and every statistic recomputes for it
+- Strava sync on the server — a webhook for new rides, a daily job and a button in Settings for the history backfill. A file always replaces Strava's copy of the same ride
+- Ride screen — route map coloured by any channel, synchronised charts, scrub, drag-select a range and its own statistics appear beside the map
 - Time in power and heart-rate zones, a W′ balance trace, and the climbs
-- Library — bulk import, deduplication, delete, recompute
-- Trend — fitness / fatigue / form, ramp rate, consistency; weekly volume and heart-rate zones; efficiency, peak heart rate and fastest distances
+- Dashboard — fitness, fatigue and form, this week, time in zones and the latest rides
+- Rides — every ride in one sortable table, with bulk import, deduplication, delete and recompute
+- Fitness — fitness / fatigue / form, ramp rate, consistency; weekly volume and heart-rate zones; efficiency, peak heart rate and fastest distances
 - Power — mean-maximal curve, best efforts, FTP estimate, critical power and W′, and the estimate beside Strava's
 - Routes — rides grouped by the course they followed, with every attempt and a two-ride comparison
 - Segments — your efforts on Strava's segments, kept on the server because only the API has them
 - Heatmap — everywhere you have ridden
 - Accounts, and two-way sync between the browser and Postgres, on opening the site and on request
 - A JSON API with bearer-token auth, including a single-request summary endpoint for a native widget
-- Light and dark themes
+- Dark and light themes, dark unless you pick light
 
 **Built but not wired up**
 
@@ -43,6 +44,16 @@ deployment — see [Strava: files, and the API](#strava-files-and-the-api).
   meter. It is now internally consistent — the same rider on the same roads
   scores the same regardless of which device recorded the ride — but the whole
   scale could still be off. See [Calibration](#calibration-the-open-problem).
+
+---
+
+## Look
+
+The interface comes from cycla, a second ride-analysis app that was merged into
+this one: a sidebar, 13px type, near-black surfaces, one lime accent, monospaced
+figures. The tokens and the shared classes are in `src/app/globals.css`, the
+shared pieces in `src/components/ui.tsx`, and every chart goes through
+`src/components/charts/chart.tsx`. `/design` shows them all in development.
 
 ---
 
@@ -65,7 +76,7 @@ wired up.
 | script | |
 |---|---|
 | `npm run dev` | dev server |
-| `npm test` | unit tests (178) |
+| `npm test` | unit tests (191) |
 | `npm run audit:power -- <strava-export-dir>` | cross-check the estimator against Strava's own |
 | `npm run db:migrate` | apply migrations (reads `.env.local`) |
 | `npm run typecheck` | `tsc --noEmit` |
@@ -122,7 +133,7 @@ API at all.
 ```
 Strava ──webhook──▶ /api/strava/webhook ─┐
 daily cron ───────▶ /api/cron/strava ────┼─▶ strava_activities (queue) ─▶ streams ─▶ rides + ride_streams
-account page ─────▶ /api/strava/sync ────┘                                               │
+Settings page ────▶ /api/strava/sync ────┘                                               │
                                                      browsers and the iOS app ◀── existing sync
 ```
 
@@ -133,7 +144,7 @@ Walks are settled at listing time and never cost a request. The client stops a
 few requests short of each limit and records when it may resume; new rides jump
 the backfill queue. Efforts are read last, and a ride without any is asked about
 again for two days, because Strava matches segments some time after an upload. The
-daily job (Hobby crons run once a day) does about 90 requests a night; the account page's button runs batches back to back while it is
+daily job (Hobby crons run once a day) does about 90 requests a night; the button in Settings runs batches back to back while it is
 open.
 
 ---
@@ -284,7 +295,7 @@ each derive a ride's figures from its samples, with the same code (`analyseRide`
 and a browser only ever sends what the server cannot derive: samples, names, and
 the calories a device recorded. Every summary carries a key naming the model and
 the settings behind it; when either changes the summary is stale, and is derived
-again when the library is next opened, or by the server on a settings change and
+again when the site is next opened, or by the server on a settings change and
 in the daily job.
 
 Streams travel as base64 of their raw buffers, because 20,000 samples as JSON
@@ -299,7 +310,7 @@ first rider's ride to the second account.
 Notable decisions:
 
 - **Metrics are denormalised at import.** A season is tens of millions of
-  samples; the library and trend never touch them. The browser's copy also holds
+  samples; the other screens never touch them. The browser's copy also holds
   the route as a simplified polyline, a kilobyte or two, which is what the
   heatmap and the route grouping read.
 - **Mean-maximal curves are cached per ride.** The season envelope is an

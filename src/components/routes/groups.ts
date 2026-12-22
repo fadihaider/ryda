@@ -32,3 +32,8 @@ export function findRoutes(rides: RideSummary[]): Route[] {
 
 export const fastest = (route: Route): RideSummary =>
   route.rides.reduce((best, r) => (r.movingSeconds < best.movingSeconds ? r : best));
+
+/** The mean of a figure over the route's rides. */
+export function average(route: Route, key: "distanceMeters" | "elevationGainMeters"): number {
+  return route.rides.reduce((sum, r) => sum + r[key], 0) / route.rides.length;
+}

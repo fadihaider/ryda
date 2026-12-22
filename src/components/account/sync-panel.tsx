@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Card } from "@/components/ui";
 import { libraryChanged } from "@/lib/store/library";
 import { listRides } from "@/lib/store/rides";
 import {
@@ -73,76 +74,54 @@ export function SyncPanel() {
   }
 
   return (
-    <section className="mt-5 rounded-xl border border-hairline bg-surface-1 p-5">
-      <h2 className="text-[12px] font-medium uppercase tracking-wide text-ink-muted">Sync</h2>
+    <Card title="Sync">
+      <dl className="kv" style={{ margin: "0 0 12px" }}>
+        <dt>In this browser</dt>
+        <dd>{local ?? "…"}</dd>
+        <dt>On the server</dt>
+        <dd>{remote ?? "…"}</dd>
+      </dl>
 
-      <div className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-[13px]">
-        <span className="text-ink-secondary">
-          In this browser <span className="text-ink tabular-nums">{local ?? "…"}</span>
-        </span>
-        <span className="text-ink-secondary">
-          On the server <span className="text-ink tabular-nums">{remote ?? "…"}</span>
-        </span>
-      </div>
-
-      <p className="mt-2 max-w-prose text-[12px] leading-relaxed text-ink-secondary">
-        Sync copies rides in both directions and matches them by start time and
-        duration, so importing the same file on two devices converges on one ride
-        rather than two. Rides pulled down are re-analysed here with your current
-        weight and threshold, not trusted from the server.
+      <p className="muted small" style={{ margin: "0 0 12px" }}>
+        Sync copies rides in both directions and matches them by start time and duration, so
+        importing the same file on two devices converges on one ride rather than two. Rides pulled
+        down are re-analysed here with your current weight and threshold, not trusted from the
+        server.
       </p>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <button
-          onClick={run}
-          disabled={progress !== null}
-          className="rounded-md bg-[var(--brand)] px-3 py-2 text-[13px] font-medium text-[var(--brand-contrast)] transition-opacity disabled:opacity-60"
-        >
+      <div className="row">
+        <button className="btn" onClick={run} disabled={progress !== null}>
           {progress ? "Syncing…" : "Sync now"}
         </button>
-        <button
-          onClick={recompute}
-          disabled={recomputing}
-          className="rounded-md border border-hairline bg-surface-2 px-3 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-surface-3 disabled:opacity-60"
-        >
+        <button className="btn" onClick={recompute} disabled={recomputing}>
           {recomputing ? "Recomputing…" : "Recompute on the server"}
         </button>
       </div>
 
-      <p className="mt-2 max-w-prose text-[12px] leading-relaxed text-ink-muted">
-        Stored figures are an interpretation of the samples, so they go stale when
-        the model improves. Saving your rider settings already re-derives them;
-        this is the button for when nothing about you changed but the maths did.
-        {recomputed !== null ? (
-          <span className="text-ink-secondary"> Re-derived {recomputed} rides.</span>
-        ) : null}
+      <p className="muted small" style={{ margin: "10px 0 0" }}>
+        Stored figures are an interpretation of the samples, so they go stale when the model
+        improves. Saving your rider settings already re-derives them; this is the button for when
+        nothing about you changed but the maths did.
+        {recomputed !== null ? <b> Re-derived {recomputed} rides.</b> : null}
       </p>
 
       {progress ? (
-        <p className="mt-3 text-[12px] text-ink-muted">
-          {progress.phase === "push" ? "Uploading" : "Downloading"} {progress.done}/
-          {progress.total} — {progress.name}
+        <p className="muted small" style={{ margin: "10px 0 0" }}>
+          {progress.phase === "push" ? "Uploading" : "Downloading"} {progress.done}/{progress.total}
+          {" · "}
+          {progress.name}
         </p>
       ) : null}
 
       {result ? (
-        <p className="mt-3 text-[12px] text-ink-secondary">
+        <div className="notice" style={{ margin: "12px 0 0" }}>
           Uploaded {result.pushed}, downloaded {result.pulled}
           {result.removed > 0 ? `, removed ${result.removed} Strava copies` : ""}.
-          {result.failed.length > 0 ? (
-            <span style={{ color: "var(--status-warning)" }}>
-              {" "}
-              {result.failed.length} failed: {result.failed[0].reason}.
-            </span>
-          ) : null}
-        </p>
+          {result.failed.length > 0 ? ` ${result.failed.length} failed: ${result.failed[0].reason}.` : ""}
+        </div>
       ) : null}
 
-      {error ? (
-        <p className="mt-3 text-[12px]" style={{ color: "var(--status-critical)" }}>
-          {error}
-        </p>
-      ) : null}
-    </section>
+      {error ? <div className="notice error" style={{ margin: "12px 0 0" }}>{error}</div> : null}
+    </Card>
   );
 }

@@ -116,6 +116,16 @@ export function zoneBreakdown(
     movingAverage(values, ZONE_SMOOTH_HALF_WINDOW),
     finite.map((z) => z.upper * reference),
   );
+  return zoneSlices(seconds, reference, zones, unit);
+}
+
+/** Name the seconds already counted into each zone, with its range and share. */
+export function zoneSlices(
+  seconds: number[],
+  reference: number,
+  zones: Zone[],
+  unit: string,
+): ZoneSlice[] {
   const total = seconds.reduce((a, b) => a + b, 0);
 
   return zones.map((zone, i) => {

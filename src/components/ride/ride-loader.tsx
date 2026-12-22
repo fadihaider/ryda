@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { getStreams, listRides, type RideSummary } from "@/lib/store/rides";
 import type { RideMeta, RideStreams } from "@/lib/analysis/types";
+import { Empty } from "@/components/ui";
 import { RideView } from "./ride-view";
 
 interface Loaded {
@@ -56,14 +57,17 @@ export function RideLoader() {
     };
   }, [id]);
 
-  if (!id) return <Empty>Pick a ride from your library to open it here.</Empty>;
+  if (!id) return <NoRide>Pick a ride to open it here.</NoRide>;
   if (ride === null) return <Empty>Loading ride…</Empty>;
   if (ride === "missing") {
-    return <Empty>That ride isn&apos;t in this browser&apos;s library.</Empty>;
+    return <NoRide>That ride isn&apos;t in this browser.</NoRide>;
   }
 
   return (
     <RideView
+      // A selection and a map belong to one ride.
+      key={id}
+      rideId={id}
       streams={ride.streams}
       meta={ride.meta}
       name={ride.name}
@@ -75,16 +79,14 @@ export function RideLoader() {
   );
 }
 
-function Empty({ children }: { children: React.ReactNode }) {
+/** In place of the ride, with the way back to one. */
+function NoRide({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mx-auto max-w-[1400px] px-6 py-10">
-      <p className="text-[13px] text-ink-muted">{children}</p>
-      <Link
-        href="/library"
-        className="mt-3 inline-block text-[13px] text-ink-secondary underline underline-offset-4 hover:text-ink"
-      >
-        Go to library
+    <Empty>
+      {children}{" "}
+      <Link href="/library" className="link">
+        All rides
       </Link>
-    </div>
+    </Empty>
   );
 }

@@ -50,3 +50,17 @@ export function sportLabel(raw: string | null | undefined): string {
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(" ");
 }
+
+const SHORT: Record<string, string> = {
+  ride: "Road",
+  cycling: "Road",
+  gravelride: "Gravel",
+  mountainbikeride: "MTB",
+  virtualride: "Virtual",
+  ebikeride: "E-bike",
+};
+
+/** One word for the kind of ride, for a table. */
+export function rideKind(raw: string | null | undefined): string {
+  return SHORT[normaliseSport(raw).replace(/_/g, "")] ?? sportLabel(raw);
+}

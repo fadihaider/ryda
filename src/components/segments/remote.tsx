@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Empty } from "@/components/ui";
 
 export type Remote<T> =
   | { state: "loading" }
@@ -43,35 +44,34 @@ export function Fallback({
   state: Exclude<Remote<unknown>["state"], "ok">;
   retry: () => void;
 }) {
-  const link = "text-ink underline underline-offset-2";
   return (
-    <p className="max-w-prose text-[13px] leading-relaxed text-ink-secondary">
+    <Empty>
       {state === "loading" ? (
         "Loading…"
       ) : state === "signed-out" ? (
         <>
           Segments come from Strava and are kept on the server, so they need an account.{" "}
-          <Link href="/account" className={link}>
-            Sign in on the account page
+          <Link href="/account" className="link">
+            Sign in on the Settings page
           </Link>
           .
         </>
       ) : state === "missing" ? (
         <>
           No such segment.{" "}
-          <Link href="/segments" className={link}>
+          <Link href="/segments" className="link">
             All segments
           </Link>
         </>
       ) : (
         <>
           Could not load this from the server.{" "}
-          <button onClick={retry} className={link}>
+          <button onClick={retry} className="link">
             Try again
           </button>
         </>
       )}
-    </p>
+    </Empty>
   );
 }
 
@@ -80,9 +80,5 @@ const CATEGORIES = ["", "Cat 4", "Cat 3", "Cat 2", "Cat 1", "HC"];
 /** Strava's climb category: 1 is the easiest climb it names, 5 is hors catégorie. */
 export function ClimbBadge({ category }: { category: number }) {
   if (category < 1 || category >= CATEGORIES.length) return null;
-  return (
-    <span className="rounded border border-hairline bg-surface-2 px-1.5 py-px text-[11px] font-medium text-ink-secondary">
-      {CATEGORIES[category]}
-    </span>
-  );
+  return <span className="pill">{CATEGORIES[category]}</span>;
 }

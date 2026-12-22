@@ -1,24 +1,20 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Page, PageHeader, Panel, Segmented, Stat, Stats, UpdatingNote } from "@/components/ui";
-import {
-  computeTrainingLoad,
-  consistency,
-  rampRate,
-  type DatedLoad,
-} from "@/lib/analysis/training-load";
+import { Card, Empty, Page, PageHeader, Segmented, UpdatingNote } from "@/components/ui";
+import { computeTrainingLoad, consistency, rampRate, type DatedLoad } from "@/lib/analysis/training-load";
+import { today } from "@/lib/format";
 import { useLibrary } from "@/lib/store/library";
 import { EfficiencyChart } from "./efficiency-chart";
+import { formLabel, PmcChart, signed } from "./pmc-chart";
 import { FastestDistances, PeakHeartRate } from "./records";
-import { TrendChart } from "./trend-chart";
 import { addDays, weeklyTotals } from "./weekly";
 import { WeeklyVolume, WeeklyZones } from "./weekly-charts";
 
 const RANGES = [
-  { value: "90", label: "90 days", days: 90 },
-  { value: "180", label: "6 months", days: 180 },
-  { value: "365", label: "1 year", days: 365 },
+  { value: "90", label: "3m", days: 90 },
+  { value: "180", label: "6m", days: 180 },
+  { value: "365", label: "1y", days: 365 },
   { value: "all", label: "All", days: 0 },
 ];
 
@@ -46,8 +42,8 @@ export function TrendView() {
   if (rides === null) {
     return (
       <Page>
-        <PageHeader title="Trend" />
-        <p className="text-[13px] text-ink-muted">Loading your rides…</p>
+        <PageHeader title="Fitness" />
+        <Empty>Loading your rides…</Empty>
       </Page>
     );
   }
@@ -55,12 +51,14 @@ export function TrendView() {
   if (rides.length === 0) {
     return (
       <Page>
-        <PageHeader title="Trend" />
-        <p className="max-w-prose text-[13px] leading-relaxed text-ink-secondary">
-          No rides saved yet. Import some from the library and this becomes a picture
-          of whether you are getting fitter: fitness rising, fatigue spiking after hard
-          weeks, form going positive when you back off.
-        </p>
+        <PageHeader title="Fitness" />
+        <Card>
+          <Empty>
+            No rides saved yet. Import some and this becomes a picture of whether you are
+            getting fitter: fitness rising, fatigue spiking after hard weeks, form going
+            positive when you back off.
+          </Empty>
+        </Card>
       </Page>
     );
   }
@@ -68,58 +66,34 @@ export function TrendView() {
   const latest = series[series.length - 1];
   const ramp = rampRate(series);
   const active = consistency(series, 28);
-  const form = Math.round(latest?.form ?? 0);
+  const form = formLabel(latest?.form ?? 0);
 
   return (
     <Page>
-      <PageHeader
-        title="Trend"
-        aside={
-          <Segmented label="Period" options={RANGES} value={rangeId} onChange={setRangeId} />
-        }
-      >
-        {rides.length} ride{rides.length === 1 ? "" : "s"}. Fitness is a 42-day average of
-        load, fatigue a 7-day one.
+      <PageHeader title="Fitness" sub={`${rides.length} ride${rides.length === 1 ? "" : "s"}, training load, efficiency and records`}>
+        <Segmented label="Period" options={RANGES} value={rangeId} onChange={setRangeId} />
       </PageHeader>
       <UpdatingNote updating={updating} />
 
-      <Stats className="grid-cols-2 sm:grid-cols-4">
-        <Stat label="Fitness" value={Math.round(latest?.fitness ?? 0)} hint="42-day load" />
-        <Stat label="Fatigue" value={Math.round(latest?.fatigue ?? 0)} hint="7-day load" />
-        <Stat label="Form" value={form > 0 ? `+${form}` : form} hint={formHint(latest?.form ?? 0)} />
-        <Stat
-          label="Ramp"
-          value={`${ramp > 0 ? "+" : ""}${Math.round(ramp * 10) / 10}`}
-          hint={ramp > 8 ? "rising fast, watch for injury" : ramp > 0 ? "building" : "easing off"}
-        />
-      </Stats>
+      <Card
+        title="Fitness · fatigue · form"
+        hint={`${form.text}: ${form.hint} Ramp ${signed(Math.round(ramp * 10) / 10, 1)} a week${ramp > 8 ? ", rising fast" : ""}.`}
+        note={`${Math.round(active * 100)}% of the last 28 days had a ride on them. Fitness is a 42-day average of load, fatigue a 7-day one. Form is read before the day's ride is counted: today's effort has made you tired but not yet fitter, and reading it the other way makes every hard day look like a taper.`}
+      >
+        <PmcChart series={series} height={260} />
+      </Card>
 
-      <div className="mt-5 space-y-5">
-        <Panel
-          title="Fitness, fatigue and form"
-          note={`${Math.round(active * 100)}% of the last 28 days had a ride on them. Form is read before the day's ride is counted: today's effort has made you tired but not yet fitter, and reading it the other way makes every hard day look like a taper.`}
-        >
-          <TrendChart series={series} />
-        </Panel>
+      <div className="grid g2">
         <WeeklyVolume weeks={weeks} />
         <WeeklyZones weeks={weeks} />
-        <EfficiencyChart rides={rides} from={from} />
+      </div>
+
+      <EfficiencyChart rides={rides} from={from} />
+
+      <div className="grid g2">
         <PeakHeartRate rides={rides} since={addDays(to, -90)} />
         <FastestDistances rides={rides} since={addDays(to, -90)} />
       </div>
     </Page>
   );
-}
-
-function formHint(form: number): string {
-  if (form > 15) return "fresh, ready to race";
-  if (form > 0) return "rested";
-  if (form > -20) return "training productively";
-  return "deep in it";
-}
-
-function today(): string {
-  const d = new Date();
-  const pad = (v: number) => String(v).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

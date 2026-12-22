@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Card } from "@/components/ui";
 import { syncQuietly } from "@/lib/sync/client";
 import type { StravaProgress } from "@/lib/strava/sync";
 
@@ -94,55 +95,49 @@ export function StravaPanel() {
   const backlog = progress ? !progress.listComplete || progress.done < progress.rides : false;
 
   return (
-    <section className="mt-5 rounded-xl border border-hairline bg-surface-1 p-5">
-      <h2 className="text-[12px] font-medium uppercase tracking-wide text-ink-muted">Strava</h2>
-
+    <Card title="Strava">
       {status === null ? (
-        <p className="mt-3 text-[13px] text-ink-muted">Checking…</p>
+        <p className="muted" style={{ margin: 0 }}>Checking…</p>
       ) : !status.configured ? (
-        <p className="mt-3 max-w-prose text-[12px] leading-relaxed text-ink-secondary">
-          Not set up on this server. STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET
-          need to be in the environment.
+        <p className="prose" style={{ margin: 0 }}>
+          Not set up on this server. STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET need to be in the
+          environment.
         </p>
       ) : !progress ? (
         <>
-          <p className="mt-3 max-w-prose text-[12px] leading-relaxed text-ink-secondary">
-            Connect to bring rides in from Strava automatically: new ones within
-            seconds of uploading, and your history in the background. A file
-            imported here always replaces Strava&apos;s copy of the same ride.
+          <p className="prose" style={{ marginTop: 0 }}>
+            Connect to bring rides in from Strava automatically: new ones within seconds of
+            uploading, and your history in the background. A file imported here always replaces
+            Strava&apos;s copy of the same ride.
           </p>
-          <a
-            href="/api/strava/connect"
-            className="mt-4 inline-block rounded-md bg-[#FC5200] px-3 py-2 text-[13px] font-medium text-white"
-          >
+          <a href="/api/strava/connect" className="btn primary">
             Connect Strava
           </a>
         </>
       ) : (
         <>
-          <p className="mt-3 text-[13px] text-ink">
-            {progress.listComplete ? (
-              <>
-                <span className="tabular-nums">{progress.done}</span> of{" "}
-                <span className="tabular-nums">{progress.rides}</span> rides
-              </>
-            ) : (
-              <>
-                Listing your history… <span className="tabular-nums">{progress.rides}</span> rides
-                found so far
-              </>
-            )}
-          </p>
-          <p className="mt-1 text-[12px] text-ink-secondary">
-            {progress.imported} from Strava, {progress.linked} matched to files you imported,{" "}
-            {progress.skipped} other activities skipped
+          <dl className="kv" style={{ margin: "0 0 12px" }}>
+            <dt>Rides</dt>
+            <dd>
+              {progress.listComplete
+                ? `${progress.done} of ${progress.rides}`
+                : `${progress.rides} found so far, listing…`}
+            </dd>
+            <dt>From Strava</dt>
+            <dd>{progress.imported}</dd>
+            <dt>Matched to your files</dt>
+            <dd>{progress.linked}</dd>
+            <dt>Other activities skipped</dt>
+            <dd>{progress.skipped}</dd>
             {progress.failed > 0 ? (
-              <span style={{ color: "var(--status-warning)" }}>, {progress.failed} failed</span>
+              <>
+                <dt>Failed</dt>
+                <dd style={{ color: "var(--warning)" }}>{progress.failed}</dd>
+              </>
             ) : null}
-            .
-          </p>
+          </dl>
           {progress.pausedUntil ? (
-            <p className="mt-1 text-[12px] text-ink-muted">
+            <p className="muted small" style={{ margin: "0 0 12px" }}>
               Strava&apos;s read limit reached; continues after{" "}
               {new Date(progress.pausedUntil).toLocaleTimeString([], {
                 hour: "2-digit",
@@ -152,34 +147,27 @@ export function StravaPanel() {
             </p>
           ) : null}
 
-          <div className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="row">
             {running ? (
               <button
+                className="btn"
                 onClick={() => {
                   stop.current = true;
                 }}
-                className="rounded-md border border-hairline bg-surface-2 px-3 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-surface-3"
               >
                 Stop
               </button>
             ) : (
-              <button
-                onClick={run}
-                className="rounded-md bg-[var(--brand)] px-3 py-2 text-[13px] font-medium text-[var(--brand-contrast)]"
-              >
+              <button className="btn primary" onClick={run}>
                 {backlog ? "Continue backfill now" : "Sync from Strava now"}
               </button>
             )}
-            <button
-              onClick={disconnect}
-              disabled={running}
-              className="rounded-md border border-hairline bg-surface-2 px-3 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-surface-3 disabled:opacity-60"
-            >
+            <button className="btn" onClick={disconnect} disabled={running}>
               Disconnect
             </button>
           </div>
 
-          <p className="mt-2 max-w-prose text-[12px] leading-relaxed text-ink-muted">
+          <p className="muted small" style={{ margin: "10px 0 0" }}>
             {running
               ? "Working… keep this page open to keep going. Closing it is fine; the nightly job carries on."
               : "New rides arrive on their own. The history also fills in nightly, about 90 rides a night, without this page open."}
@@ -187,12 +175,8 @@ export function StravaPanel() {
         </>
       )}
 
-      {notice ? <p className="mt-3 text-[12px] text-ink-secondary">{notice}</p> : null}
-      {error ? (
-        <p className="mt-3 text-[12px]" style={{ color: "var(--status-critical)" }}>
-          {error}
-        </p>
-      ) : null}
-    </section>
+      {notice ? <div className="notice" style={{ margin: "12px 0 0" }}>{notice}</div> : null}
+      {error ? <div className="notice error" style={{ margin: "12px 0 0" }}>{error}</div> : null}
+    </Card>
   );
 }

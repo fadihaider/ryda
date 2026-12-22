@@ -32,8 +32,8 @@ export function RouteShape({ track }: { track: string }) {
       <path
         d={path}
         fill="none"
-        stroke="var(--ink-secondary)"
-        strokeWidth={1.5}
+        stroke="var(--accent)"
+        strokeWidth={1.6}
         strokeLinejoin="round"
         strokeLinecap="round"
       />

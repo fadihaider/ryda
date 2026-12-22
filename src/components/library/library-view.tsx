@@ -1,266 +1,373 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useRef, useState } from "react";
-import { importFiles, recomputeAll, type ImportOutcome } from "@/lib/store/import";
+import { useRouter } from "next/navigation";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { Card, Empty, Load, Page, PageHeader, Segmented, SortHeader, UpdatingNote, ZoneStrip } from "@/components/ui";
+import { addDays } from "@/components/trend/weekly";
+import { energyFor } from "@/lib/analysis/metrics";
+import { clock, day, km, kmh, today } from "@/lib/format";
+import { rideKind } from "@/lib/ingest/sport";
+import { DEFAULT_SETTINGS, loadSettings } from "@/lib/rider-settings";
 import { dismissRides } from "@/lib/store/dismissed";
+import { importFiles, recomputeAll, type ImportOutcome } from "@/lib/store/import";
 import { libraryChanged, useLibrary } from "@/lib/store/library";
 import { clearAll, deleteRide } from "@/lib/store/rides";
-import { DEFAULT_SETTINGS, loadSettings } from "@/lib/rider-settings";
-import { energyFor } from "@/lib/analysis/metrics";
 import { syncQuietly } from "@/lib/sync/client";
+
+type SortKey = "date" | "distance" | "moving" | "climb" | "speed" | "power" | "hr" | "load" | "energy";
+
+const PERIODS = [
+  { value: "30", label: "30d" },
+  { value: "90", label: "90d" },
+  { value: "365", label: "1y" },
+  { value: "all", label: "All" },
+] as const;
+type Period = (typeof PERIODS)[number]["value"];
 
 export function LibraryView() {
   const { rides, updating } = useLibrary();
+  const router = useRouter();
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
   const [dragging, setDragging] = useState(false);
   const [recomputing, setRecomputing] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const handleFiles = useCallback(
-    async (files: File[]) => {
-      const usable = files.filter((f) => /\.(fit|gpx|tcx)(\.gz)?$/i.test(f.name));
-      if (usable.length === 0) return;
-      setOutcome(null);
-      setProgress({ done: 0, total: usable.length });
-      const settings = loadSettings() ?? DEFAULT_SETTINGS;
-      const result = await importFiles(usable, settings, (p) =>
-        setProgress({ done: p.index + 1, total: p.total }),
-      );
-      setProgress(null);
-      setOutcome(result);
-      libraryChanged();
-      // Carry the new rides up straight away, so "imported" and "on my phone"
-      // are the same event rather than two the rider has to connect.
-      void syncQuietly();
-    },
-    [],
+  const [q, setQ] = useState("");
+  const [period, setPeriod] = useState<Period>("all");
+  const [type, setType] = useState("");
+  const [hrOnly, setHrOnly] = useState(false);
+  const [sort, setSort] = useState<{ key: SortKey; order: "asc" | "desc" }>({ key: "date", order: "desc" });
+
+  const handleFiles = useCallback(async (files: File[]) => {
+    const usable = files.filter((f) => /\.(fit|gpx|tcx)(\.gz)?$/i.test(f.name));
+    if (usable.length === 0) return;
+    setOutcome(null);
+    setProgress({ done: 0, total: usable.length });
+    const settings = loadSettings() ?? DEFAULT_SETTINGS;
+    const result = await importFiles(usable, settings, (p) =>
+      setProgress({ done: p.index + 1, total: p.total }),
+    );
+    setProgress(null);
+    setOutcome(result);
+    libraryChanged();
+    // Carry the new rides up straight away, so "imported" and "on my phone"
+    // are the same event rather than two the rider has to connect.
+    void syncQuietly();
+  }, []);
+
+  const types = useMemo(() => [...new Set((rides ?? []).map((r) => r.sport))], [rides]);
+
+  const rows = useMemo(() => {
+    const cutoff = period === "all" ? "" : addDays(today(), -Number(period));
+    const ql = q.trim().toLowerCase();
+    const out = (rides ?? [])
+      .filter(
+        (r) =>
+          (!type || r.sport === type) &&
+          (!hrOnly || r.meanHeartRate !== null) &&
+          (!cutoff || r.localDate >= cutoff) &&
+          (!ql || r.name.toLowerCase().includes(ql)),
+      )
+      .map((r) => ({
+        r,
+        energy: energyFor(r.reportedCalories, r.meanPower, r.movingSeconds).calories,
+      }));
+    const value = (x: (typeof out)[number]): number | string => {
+      switch (sort.key) {
+        case "date": return x.r.startedAt;
+        case "distance": return x.r.distanceMeters;
+        case "moving": return x.r.movingSeconds;
+        case "climb": return x.r.elevationGainMeters;
+        case "speed": return x.r.movingSeconds > 0 ? x.r.distanceMeters / x.r.movingSeconds : 0;
+        case "power": return x.r.weightedPower;
+        case "hr": return x.r.meanHeartRate ?? -Infinity;
+        case "load": return x.r.load;
+        case "energy": return x.energy;
+      }
+    };
+    const sign = sort.order === "asc" ? 1 : -1;
+    out.sort((a, b) => {
+      const av = value(a);
+      const bv = value(b);
+      return (av < bv ? -1 : av > bv ? 1 : 0) * sign;
+    });
+    return out;
+  }, [rides, q, type, period, hrOnly, sort]);
+
+  const totals = useMemo(
+    () =>
+      rows.reduce(
+        (a, { r }) => ({
+          d: a.d + r.distanceMeters,
+          t: a.t + r.movingSeconds,
+          e: a.e + r.elevationGainMeters,
+        }),
+        { d: 0, t: 0, e: 0 },
+      ),
+    [rows],
   );
 
-  return (
-    <div className="mx-auto w-full max-w-[1100px] px-6 py-8">
-      <header className="pb-5">
-        <h1 className="text-xl font-medium tracking-tight text-ink">Library</h1>
-        <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-ink-muted">
-          Rides are stored in this browser, and in your account when you are signed in. Drop a whole folder from
-          a Strava bulk export — re-importing the same ride updates it rather than
-          duplicating it.
-        </p>
-      </header>
+  const busy = progress !== null || recomputing !== null;
+  const th = (key: SortKey, label: string, numeric = true) => (
+    <SortHeader
+      label={label}
+      numeric={numeric}
+      order={sort.key === key ? sort.order : null}
+      onSort={() =>
+        setSort((s) => ({ key, order: s.key === key && s.order === "desc" ? "asc" : "desc" }))
+      }
+    />
+  );
 
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          void handleFiles(Array.from(e.dataTransfer.files ?? []));
-        }}
-        className={[
-          "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-4 py-4 transition-colors",
-          dragging
-            ? "border-[var(--brand)] bg-surface-2"
-            : "border-[var(--line-axis)] bg-surface-1",
-        ].join(" ")}
-      >
-        <p className="text-[13px] text-ink-secondary">
-          {progress
-            ? `Importing ${progress.done} of ${progress.total}…`
-            : updating
-              ? `Updating figures, ${updating.done} of ${updating.total}…`
-              : "Drop .fit or .gpx files here"}
-        </p>
-        <div className="flex items-center gap-2">
-          {rides && rides.length > 0 ? (
+  async function recompute() {
+    setRecomputing("Recomputing…");
+    const r = await recomputeAll(loadSettings() ?? DEFAULT_SETTINGS, (d, t) =>
+      setRecomputing(`Recomputing ${d} of ${t}…`),
+    );
+    setRecomputing(null);
+    setOutcome({ added: 0, replaced: r.updated, skipped: [], failed: [] });
+    libraryChanged();
+  }
+
+  async function clear() {
+    if (!rides) return;
+    if (!confirm(`Remove all ${rides.length} stored rides from this browser? The original files are untouched.`)) {
+      return;
+    }
+    await clearAll();
+    dismissRides(rides.map((r) => r.id));
+    setOutcome(null);
+    libraryChanged();
+  }
+
+  const hasRides = rides !== null && rides.length > 0;
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        void handleFiles(Array.from(e.dataTransfer.files ?? []));
+      }}
+    >
+      <Page>
+        <PageHeader
+          title="Rides"
+          sub={
+            rides
+              ? `${rows.length.toLocaleString("en-GB")} rides · ${km(totals.d, 0)} km · ${Math.round(totals.t / 3600)} h · ${Math.round(totals.e).toLocaleString("en-GB")} m`
+              : undefined
+          }
+        >
+          {hasRides ? (
             <button
-              onClick={async () => {
-                setRecomputing("Recomputing…");
-                const r = await recomputeAll(loadSettings() ?? DEFAULT_SETTINGS, (d, t) =>
-                  setRecomputing(`Recomputing ${d} of ${t}…`),
-                );
-                setRecomputing(null);
-                setOutcome({ added: 0, replaced: r.updated, skipped: [], failed: [] });
-                libraryChanged();
-              }}
-              disabled={recomputing !== null || progress !== null}
+              className="btn ghost"
+              onClick={() => void recompute()}
+              disabled={busy}
               title="Re-run the power model and metrics over the rides already stored here"
-              className="rounded-md border border-hairline bg-surface-2 px-3 py-2 text-[12px] font-medium text-ink transition-colors hover:bg-surface-3 disabled:opacity-60"
             >
               {recomputing ?? "Recompute all"}
             </button>
           ) : null}
-          <button
-            onClick={() => inputRef.current?.click()}
-            disabled={progress !== null}
-            className="rounded-md bg-[var(--brand)] px-3.5 py-2 text-[13px] font-medium text-[var(--brand-contrast)] disabled:opacity-60"
-          >
-            Choose files
+          {hasRides ? (
+            <button className="btn ghost" onClick={() => void clear()} disabled={busy}>
+              Clear all
+            </button>
+          ) : null}
+          <button className="btn" onClick={() => inputRef.current?.click()} disabled={progress !== null}>
+            Import files
           </button>
-        </div>
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".fit,.gpx,.tcx,.gz"
-          multiple
-          className="sr-only"
-          onChange={(e) => {
-            void handleFiles(Array.from(e.target.files ?? []));
-            e.target.value = "";
-          }}
-        />
-      </div>
-
-      {outcome ? (
-        <div className="mt-3 rounded-lg border border-hairline bg-surface-1 px-4 py-3 text-[13px]">
-          <span className="text-ink">
-            {outcome.added} added, {outcome.replaced} updated
-            {outcome.skipped.length > 0
-              ? `, ${outcome.skipped.length} not rides`
-              : ""}
-            {outcome.failed.length > 0 ? `, ${outcome.failed.length} unreadable` : ""}.
-          </span>
-          {outcome.skipped.length > 0 ? (
-            <p className="mt-1 text-[12px] text-ink-muted">
-              Walks, runs and anything else were left out — the power model is
-              bicycle physics and would report nonsense for them.
-            </p>
-          ) : null}
-          {outcome.failed.length > 0 ? (
-            <ul className="mt-2 space-y-0.5 text-[12px] text-ink-muted">
-              {outcome.failed.slice(0, 5).map((f) => (
-                <li key={f.file}>
-                  {f.file} — {f.reason}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
-
-      {rides && rides.length > 0 ? (
-        <div className="mt-4 flex justify-end">
-          <button
-            onClick={async () => {
-              if (
-                !confirm(
-                  `Remove all ${rides.length} stored rides from this browser? The original files are untouched.`,
-                )
-              ) {
-                return;
-              }
-              await clearAll();
-              dismissRides(rides.map((r) => r.id));
-              setOutcome(null);
-              libraryChanged();
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".fit,.gpx,.tcx,.gz"
+            multiple
+            className="sr-only"
+            onChange={(e) => {
+              void handleFiles(Array.from(e.target.files ?? []));
+              e.target.value = "";
             }}
-            className="text-[12px] text-ink-muted transition-colors hover:text-[var(--status-critical)]"
-          >
-            Clear library
-          </button>
-        </div>
-      ) : null}
+          />
+        </PageHeader>
 
-      <div className="mt-6">
-        {rides === null ? (
-          <p className="text-[13px] text-ink-muted">Loading…</p>
-        ) : rides.length === 0 ? (
-          <p className="text-[13px] text-ink-muted">Nothing saved yet.</p>
-        ) : (
-          <div className="overflow-hidden rounded-xl border border-hairline">
-            <table className="w-full border-collapse text-[13px]">
-              <thead>
-                <tr className="bg-surface-2 text-left text-[11px] uppercase tracking-wide text-ink-muted">
-                  <th className="px-4 py-2 font-medium">Ride</th>
-                  <th className="px-3 py-2 text-right font-medium">Distance</th>
-                  <th className="px-3 py-2 text-right font-medium">Climb</th>
-                  <th className="px-3 py-2 text-right font-medium">Moving</th>
-                  <th className="px-3 py-2 text-right font-medium">Power</th>
-                  <th className="px-3 py-2 text-right font-medium">Energy</th>
-                  <th className="px-3 py-2 text-right font-medium">Load</th>
-                  <th className="px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {rides.map((r) => (
-                  <tr key={r.id} className="border-t border-hairline bg-surface-1">
-                    <td className="px-4 py-2.5">
-                      <Link
-                        href={{ pathname: "/ride", query: { id: r.id } }}
-                        className="text-ink hover:underline"
-                      >
-                        {r.name}
-                      </Link>
-                      <div className="text-[11px] text-ink-muted">
-                        {new Date(r.startedAt).toLocaleDateString("en-GB", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}
-                        {r.confidence !== "high" ? ` · ${r.confidence} confidence` : ""}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink">
-                      {(r.distanceMeters / 1000).toFixed(1)} km
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink-secondary">
-                      {Math.round(r.elevationGainMeters)} m
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink-secondary">
-                      {formatClock(r.movingSeconds)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink-secondary">
-                      {Math.round(r.weightedPower)} W
-                    </td>
-                    <td
-                      className="px-3 py-2.5 text-right tabular-nums text-ink-secondary"
-                      title={
-                        r.reportedCalories
-                          ? "Recorded by the device"
-                          : "Derived from work done — this file carried no calorie figure"
-                      }
-                    >
-                      {Math.round(
-                        energyFor(r.reportedCalories, r.meanPower, r.movingSeconds).calories,
-                      ).toLocaleString("en-GB")}
-                      {/* A derived figure counts only work at the pedals, so it
-                          reads far lower than a device's. Marked rather than
-                          silently mixed into the same column. */}
-                      {r.reportedCalories ? "" : "*"}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink">
-                      {Math.round(r.load)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      <button
-                        onClick={async () => {
-                          await deleteRide(r.id);
-                          dismissRides([r.id]);
-                          libraryChanged();
-                        }}
-                        aria-label={`Delete ${r.name}`}
-                        className="text-[12px] text-ink-muted transition-colors hover:text-[var(--status-critical)]"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {dragging ? (
+          <div role="status" className="notice" style={{ margin: 0 }}>
+            Drop .fit, .gpx or .tcx files to import them.
           </div>
+        ) : null}
+        {progress ? (
+          <div role="status" className="notice" style={{ margin: 0 }}>
+            Importing {progress.done} of {progress.total}…
+          </div>
+        ) : null}
+        <UpdatingNote updating={updating} />
+        {outcome ? (
+          <div className="notice" style={{ margin: 0 }}>
+            {outcome.added} added, {outcome.replaced} updated
+            {outcome.skipped.length > 0 ? `, ${outcome.skipped.length} not rides` : ""}
+            {outcome.failed.length > 0 ? `, ${outcome.failed.length} unreadable` : ""}.
+            {outcome.skipped.length > 0 ? (
+              <div className="muted small">
+                Walks, runs and anything else were left out: the power model is bicycle physics and would
+                report nonsense for them.
+              </div>
+            ) : null}
+            {outcome.failed.slice(0, 5).map((f) => (
+              <div key={f.file} className="muted small">
+                {f.file}: {f.reason}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {rides === null ? (
+          <Empty>Loading…</Empty>
+        ) : rides.length === 0 ? (
+          <Card>
+            <Empty>
+              No rides yet. Drop .fit, .gpx or .tcx files here, or use Import files. Rides are stored in this
+              browser, and in your account when you are signed in. Importing a ride again updates it.
+            </Empty>
+          </Card>
+        ) : (
+          <>
+            <div className="row">
+              <input
+                type="search"
+                placeholder="Search rides…"
+                aria-label="Search rides"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                style={{ width: 220 }}
+              />
+              <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} />
+              <select aria-label="Type" value={type} onChange={(e) => setType(e.target.value)}>
+                <option value="">All types</option>
+                {types.map((t) => (
+                  <option key={t} value={t}>
+                    {rideKind(t)}
+                  </option>
+                ))}
+              </select>
+              <label className="row small muted" style={{ gap: 5 }}>
+                <input type="checkbox" checked={hrOnly} onChange={(e) => setHrOnly(e.target.checked)} /> With HR
+              </label>
+            </div>
+            <Card flush>
+              <div className="table-wrap" style={{ maxHeight: "calc(100vh - 170px)" }}>
+                <table className="data">
+                  <thead>
+                    <tr>
+                      {th("date", "Date", false)}
+                      <th>Ride</th>
+                      <th>Type</th>
+                      {th("distance", "Dist (km)")}
+                      {th("moving", "Time")}
+                      {th("climb", "Elev (m)")}
+                      {th("speed", "Speed (km/h)")}
+                      {th("power", "Power (W)")}
+                      <th>Trust</th>
+                      {th("hr", "Avg HR")}
+                      {th("load", "Load")}
+                      {th("energy", "Energy")}
+                      <th>Zones</th>
+                      <th>
+                        <span className="sr-only">Delete</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(({ r, energy }) => (
+                      <tr
+                        key={r.id}
+                        className="click"
+                        onClick={() => router.push(`/ride?id=${encodeURIComponent(r.id)}`)}
+                      >
+                        <td className="muted">{day(r.localDate)}</td>
+                        <td className="name">
+                          <Link
+                            href={{ pathname: "/ride", query: { id: r.id } }}
+                            onClick={(e) => e.stopPropagation()}
+                            style={{ color: "inherit" }}
+                          >
+                            {r.name}
+                          </Link>
+                        </td>
+                        <td>
+                          <span className="pill">{rideKind(r.sport)}</span>
+                        </td>
+                        <td className="num">{km(r.distanceMeters)}</td>
+                        <td className="num">{clock(r.movingSeconds)}</td>
+                        <td className="num">{Math.round(r.elevationGainMeters)}</td>
+                        <td className="num">{kmh(r.distanceMeters, r.movingSeconds)}</td>
+                        <td className="num">{Math.round(r.weightedPower)}</td>
+                        <td
+                          className="muted"
+                          title={
+                            r.hasMeasuredPower
+                              ? "From a power meter"
+                              : "How far to trust the estimated power"
+                          }
+                        >
+                          {r.hasMeasuredPower ? "measured" : r.confidence}
+                        </td>
+                        <td className="num">{r.meanHeartRate ? Math.round(r.meanHeartRate) : "–"}</td>
+                        <td className="num">
+                          <Load ride={r} />
+                        </td>
+                        <td
+                          className="num"
+                          title={
+                            r.reportedCalories
+                              ? "Recorded by the device"
+                              : "Derived from work done: this file carried no calorie figure"
+                          }
+                        >
+                          {/* A derived figure counts only work at the pedals, so it
+                              reads far lower than a device's. Marked rather than
+                              silently mixed into the same column. */}
+                          {Math.round(energy).toLocaleString("en-GB")}
+                          {r.reportedCalories ? "" : "*"}
+                        </td>
+                        <td>
+                          <ZoneStrip seconds={r.details?.hrZoneSeconds} />
+                        </td>
+                        <td>
+                          <button
+                            className="btn ghost"
+                            style={{ padding: "0 7px", lineHeight: 1.2 }}
+                            title="Delete ride"
+                            aria-label={`Delete ${r.name}`}
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              if (!confirm(`Remove "${r.name}" from this browser?`)) return;
+                              await deleteRide(r.id);
+                              dismissRides([r.id]);
+                              libraryChanged();
+                            }}
+                          >
+                            ×
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {rows.length === 0 ? <Empty>No rides match.</Empty> : null}
+              </div>
+            </Card>
+          </>
         )}
-      </div>
+      </Page>
     </div>
   );
-}
-
-function formatClock(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}` : `${m}m`;
 }

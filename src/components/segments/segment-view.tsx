@@ -6,8 +6,8 @@ import type {
   SegmentEffort,
   SegmentResponse,
 } from "@/app/api/segments/[id]/route";
-import { Plot, type PlotSeries } from "@/components/charts/plot";
-import { Key, Page, PageHeader, Panel, Stat, Stats } from "@/components/ui";
+import { Chart } from "@/components/charts/chart";
+import { Card, Empty, Page, PageHeader, Tile, Tiles } from "@/components/ui";
 import { clock, day, km, kmh } from "@/lib/format";
 import { ClimbBadge, Fallback, useRemote } from "./remote";
 
@@ -57,17 +57,8 @@ function Loaded({ segment }: { segment: SegmentResponse }) {
       heartRate: efforts.map((e) => e.meanHeartRate),
     };
   }, [efforts]);
-  const timeSeries = useMemo<PlotSeries[]>(
-    () => [
-      { color: "--ink-secondary", kind: "line", values: best },
-      { color: "--ch-wbal", kind: "points", values: time },
-    ],
-    [best, time],
-  );
-  const heartSeries = useMemo<PlotSeries[]>(
-    () => [{ color: "--ch-hr", kind: "points", values: heartRate }],
-    [heartRate],
-  );
+  const timeData = useMemo(() => [x, best, time], [x, best, time]);
+  const heartData = useMemo(() => [x, heartRate], [x, heartRate]);
 
   const fastestFirst = useMemo(
     () => [...efforts].sort((a, b) => a.elapsedSeconds - b.elapsedSeconds),
@@ -84,182 +75,145 @@ function Loaded({ segment }: { segment: SegmentResponse }) {
   return (
     <Page>
       <PageHeader
+        below
         title={segment.name}
-        aside={
+        sub={
+          <>
+            {km(segment.distanceMeters, 2)} km · {segment.meanGrade.toFixed(1)}%
+            {segment.city ? ` · ${segment.city}` : ""} <ClimbBadge category={segment.climbCategory} />
+          </>
+        }
+      >
+        {
           // Strava ids are numeric; anything else cannot be a page there.
           /^\d+$/.test(segment.id) ? (
             <a
+              className="btn ghost"
               href={`https://www.strava.com/segments/${segment.id}`}
               target="_blank"
               rel="noreferrer"
-              className="rounded-md border border-hairline bg-surface-2 px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-surface-3"
+              title="View this segment on Strava"
             >
-              View on Strava <span aria-hidden>↗</span>
+              Strava ↗
             </a>
           ) : null
         }
-      >
-        {km(segment.distanceMeters, 2)} km · {segment.meanGrade.toFixed(1)}%
-        {segment.city ? ` · ${segment.city}` : ""}{" "}
-        <ClimbBadge category={segment.climbCategory} />
       </PageHeader>
 
-      <Stats className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Efforts" value={efforts.length} />
-        <Stat
-          label="Best"
-          value={clock(fastest.elapsedSeconds)}
-          hint={day(fastest.startedAtLocal)}
-        />
-        <Stat
-          label="Last"
-          value={clock(last.elapsedSeconds)}
-          hint={day(last.startedAtLocal)}
-        />
-        <Stat
-          label="Mean of last five"
+      <Tiles>
+        <Tile label="Efforts" value={efforts.length} />
+        <Tile label="Best" value={clock(fastest.elapsedSeconds)} sub={day(fastest.startedAtLocal)} />
+        <Tile label="Last" value={clock(last.elapsedSeconds)} sub={day(last.startedAtLocal)} />
+        <Tile
+          label="Last 5 avg"
           value={clock(mean(lastFive.map((e) => e.elapsedSeconds)))}
-          hint={
-            lastFive.length < 5 ? `only ${lastFive.length} so far` : undefined
-          }
+          sub={lastFive.length < 5 ? `only ${lastFive.length} so far` : undefined}
         />
-        <Stat label="Speed on best" value={speed(fastest)} unit="km/h" />
-        <Stat
-          label="Heart rate on best"
-          value={
-            fastest.meanHeartRate === null
-              ? "—"
-              : Math.round(fastest.meanHeartRate)
-          }
+        <Tile label="Best speed" value={speed(fastest)} unit="km/h" />
+        <Tile
+          label="HR on best"
+          value={fastest.meanHeartRate === null ? "–" : Math.round(fastest.meanHeartRate)}
           unit={fastest.meanHeartRate === null ? undefined : "bpm"}
         />
-      </Stats>
+      </Tiles>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-2">
-        <Panel title="Time per effort">
+      <div className="grid g2">
+        <Card title="Time" hint="dashed: best so far">
           {charted ? (
-            <Plot
-              x={x}
-              series={timeSeries}
-              format={clock}
+            <Chart
+              data={timeData}
+              height={200}
+              xTime
+              syncKey="seg"
+              yLabel="elapsed"
+              yFormat={clock}
               label="Elapsed time of each effort, with the best so far"
-              readout={(i) => (
-                <>
-                  <span className="text-[12px] text-ink-muted">
-                    {day(efforts[i].startedAtLocal)}
-                  </span>
-                  <Key color="--ch-wbal" label="Time">
-                    {clock(time[i])}
-                  </Key>
-                  <Key color="--ink-secondary" label="Best so far">
-                    {clock(best[i])}
-                  </Key>
-                </>
-              )}
+              series={[
+                { color: "--text-secondary", dashed: true },
+                { color: "--ch-speed", kind: "linked" },
+              ]}
+              tooltip={(i) => ({
+                head: day(efforts[i].startedAtLocal),
+                rows: [
+                  { label: "Time", value: clock(time[i]), color: "--ch-speed" },
+                  { label: "Best so far", value: clock(best[i]), color: "--text-secondary" },
+                ],
+              })}
             />
           ) : (
-            <p className="px-4 py-6 text-[13px] text-ink-muted">
-              A chart needs at least two efforts.
-            </p>
+            <Empty>A chart needs at least two efforts.</Empty>
           )}
-        </Panel>
-        <Panel title="Mean heart rate">
+        </Card>
+        <Card title="Mean heart rate">
           {!charted ? (
-            <p className="px-4 py-6 text-[13px] text-ink-muted">
-              A chart needs at least two efforts.
-            </p>
+            <Empty>A chart needs at least two efforts.</Empty>
           ) : hasHeartRate ? (
-            <Plot
-              x={x}
-              series={heartSeries}
-              format={bpm}
+            <Chart
+              data={heartData}
+              height={200}
+              xTime
+              syncKey="seg"
+              yLabel="bpm"
+              yFormat={bpm}
               yRange={heartRange}
               label="Mean heart rate of each effort"
-              readout={(i) => (
-                <>
-                  <span className="text-[12px] text-ink-muted">
-                    {day(efforts[i].startedAtLocal)}
-                  </span>
-                  <Key color="--ch-hr" label="Mean">
-                    {heartRate[i] === null
-                      ? "no data"
-                      : `${Math.round(heartRate[i])} bpm`}
-                  </Key>
-                </>
-              )}
+              series={[{ color: "--ch-hr", kind: "linked", spanGaps: true }]}
+              tooltip={(i) => ({
+                head: day(efforts[i].startedAtLocal),
+                rows: [
+                  {
+                    label: "Mean",
+                    value: heartRate[i] === null ? "no data" : `${Math.round(heartRate[i])} bpm`,
+                    color: "--ch-hr",
+                  },
+                ],
+              })}
             />
           ) : (
-            <p className="px-4 py-6 text-[13px] text-ink-muted">
-              No heart rate was recorded on these efforts.
-            </p>
+            <Empty>No heart rate was recorded on these efforts.</Empty>
           )}
-        </Panel>
+        </Card>
       </div>
 
-      <div className="mt-5">
-        <Panel title="Efforts, fastest first">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] border-collapse text-[13px]">
-              <thead>
-                <tr className="bg-surface-2 text-left text-[11px] uppercase tracking-wide text-ink-muted">
-                  <th className="px-4 py-2 font-medium">Date</th>
-                  <th className="px-3 py-2 text-right font-medium">Time</th>
-                  <th className="px-3 py-2 text-right font-medium">Gap</th>
-                  <th className="px-3 py-2 text-right font-medium">Speed</th>
-                  <th className="px-3 py-2 text-right font-medium">
-                    Heart rate
-                  </th>
-                  <th className="px-4 py-2 font-medium">Ride</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fastestFirst.map((e) => {
-                  const gap = e.elapsedSeconds - fastest.elapsedSeconds;
-                  return (
-                    <tr key={e.id} className="border-t border-hairline">
-                      <td className="px-4 py-2.5 text-ink">
-                        {day(e.startedAtLocal)}{" "}
-                        <span className="text-ink-muted">
-                          {e.startedAtLocal.slice(11, 16)}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-ink">
-                        {clock(e.elapsedSeconds)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-ink-secondary">
-                        {gap === 0 ? "Best" : `+${clock(gap)}`}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-ink-secondary">
-                        {speed(e)} km/h
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-ink-secondary">
-                        {e.meanHeartRate === null
-                          ? "—"
-                          : `${Math.round(e.meanHeartRate)} bpm`}
-                      </td>
-                      <td className="max-w-[240px] truncate px-4 py-2.5">
-                        {e.rideId ? (
-                          <Link
-                            href={{
-                              pathname: "/ride",
-                              query: { id: e.rideId },
-                            }}
-                            className="text-ink hover:underline"
-                          >
-                            {e.rideName ?? "Ride"}
-                          </Link>
-                        ) : (
-                          <span className="text-ink-muted">Not stored</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-      </div>
+      <Card flush>
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Ride</th>
+                <th className="num">Time</th>
+                <th className="num">Gap</th>
+                <th className="num">Speed</th>
+                <th className="num">Heart rate</th>
+              </tr>
+            </thead>
+            <tbody>
+              {fastestFirst.map((e) => {
+                const gap = e.elapsedSeconds - fastest.elapsedSeconds;
+                return (
+                  <tr key={e.id} className={gap === 0 ? "sel" : ""}>
+                    <td className="muted">
+                      {day(e.startedAtLocal)} {e.startedAtLocal.slice(11, 16)}
+                    </td>
+                    <td className="name">
+                      {e.rideId ? (
+                        <Link href={{ pathname: "/ride", query: { id: e.rideId } }}>{e.rideName ?? "Ride"}</Link>
+                      ) : (
+                        <span className="faint">Not stored</span>
+                      )}
+                    </td>
+                    <td className="num">{clock(e.elapsedSeconds)}</td>
+                    <td className="num">{gap === 0 ? <span className="pill accent">Best</span> : `+${clock(gap)}`}</td>
+                    <td className="num">{speed(e)} km/h</td>
+                    <td className="num">{e.meanHeartRate === null ? "–" : `${Math.round(e.meanHeartRate)} bpm`}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Card>
     </Page>
   );
 }

@@ -1,5 +1,5 @@
-import { ImportSurface } from "@/components/ride/import-surface";
+import { Home } from "@/components/dashboard/home";
 
-export default function Home() {
-  return <ImportSurface />;
+export default function HomePage() {
+  return <Home />;
 }

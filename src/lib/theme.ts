@@ -1,30 +1,41 @@
-export const THEME_STORAGE_KEY = "ryda-theme";
+"use client";
 
-export type ThemePreference = "light" | "dark" | "system";
+import { useSyncExternalStore } from "react";
+import { THEME_STORAGE_KEY } from "./theme-init";
+
+export type Theme = "light" | "dark";
+
+const CHANGED = "ryda-theme";
+
+const current = (): Theme =>
+  document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+
+export function setTheme(theme: Theme): void {
+  document.documentElement.setAttribute("data-theme", theme);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Private mode: the choice just won't outlive the page.
+  }
+  window.dispatchEvent(new Event(CHANGED));
+}
 
 /**
- * Runs before first paint to stamp `data-theme` on <html>, so a stored
- * preference never flashes the wrong theme. Kept as a string because it has to
- * be inlined into the document head ahead of hydration.
- *
- * "system" deliberately removes the attribute rather than resolving it here —
- * globals.css already handles the unset case via prefers-color-scheme, and
- * leaving it unset keeps the OS listener live without any JS.
+ * The theme on screen. Canvases and maps read their colours once, when they are
+ * drawn, so anything drawing one has to be redrawn when this changes.
  */
-export const themeInitScript = `
-(function () {
-  var t;
-  try {
-    // ?theme=light|dark pins the theme for this load without persisting it.
-    // Makes themed links shareable and lets the screenshot harness capture
-    // both modes without driving localStorage.
-    t = new URLSearchParams(location.search).get("theme");
-    if (t !== "light" && t !== "dark") {
-      t = localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)});
-    }
-  } catch (e) {}
-  if (t === "light" || t === "dark") {
-    document.documentElement.setAttribute("data-theme", t);
-  }
-})();
-`.trim();
+export function useTheme(): Theme {
+  return useSyncExternalStore(
+    (listener) => {
+      window.addEventListener(CHANGED, listener);
+      return () => window.removeEventListener(CHANGED, listener);
+    },
+    current,
+    () => "dark",
+  );
+}
+
+/** The value of a design token right now, for code that draws on a canvas. */
+export function cssVar(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}

@@ -5,7 +5,7 @@
 #   ./scripts/shoot.sh /rides/123 1440 3000
 #
 # Themes are pinned with ?theme=, which the inline init script in
-# src/lib/theme.ts honours before first paint. Byte-identical output for the
+# src/lib/theme-init.ts honours before first paint. Byte-identical output for the
 # two themes means the pin silently failed — check that, don't trust the files.
 set -euo pipefail
 

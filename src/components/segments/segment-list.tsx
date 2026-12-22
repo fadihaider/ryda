@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { SegmentsResponse, SegmentSummary } from "@/app/api/segments/route";
-import { Page, PageHeader, Panel, Segmented } from "@/components/ui";
+import { Card, Empty, Page, PageHeader, Segmented, SortHeader } from "@/components/ui";
 import { clock, day, km } from "@/lib/format";
 import { ClimbBadge, Fallback, useRemote } from "./remote";
 
@@ -70,26 +70,26 @@ export function SegmentList() {
     return (
       <Page>
         <PageHeader title="Segments" />
-        <p className="max-w-prose text-[13px] leading-relaxed text-ink-secondary">
+        <Empty>
           {result.data.connected ? (
             <>
               No segment efforts have been read yet. They are read in the daily sync, or when you
               press the sync button on the{" "}
-              <Link href="/account" className="text-ink underline underline-offset-2">
-                account page
+              <Link href="/account" className="link">
+                Settings page
               </Link>
               .
             </>
           ) : (
             <>
               Segment efforts come from Strava. Connect it on the{" "}
-              <Link href="/account" className="text-ink underline underline-offset-2">
-                account page
+              <Link href="/account" className="link">
+                Settings page
               </Link>{" "}
               and this fills in.
             </>
           )}
-        </p>
+        </Empty>
       </Page>
     );
   }
@@ -103,13 +103,22 @@ export function SegmentList() {
     setShown(PAGE);
   }
 
+  const header = (key: SortKey) => (
+    <SortHeader
+      label={COLUMNS.find((c) => c.key === key)!.label}
+      order={sort.key === key ? sort.dir : null}
+      onSort={() => sortBy(key)}
+    />
+  );
+
   return (
     <Page>
-      <PageHeader title="Segments">
-        {result.data.segments.length.toLocaleString("en-GB")} Strava segments you have ridden
-      </PageHeader>
+      <PageHeader
+        title="Segments"
+        sub={`${result.data.segments.length.toLocaleString("en-GB")} Strava segments you have ridden`}
+      />
 
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="row">
         <input
           type="search"
           aria-label="Search by name or city"
@@ -119,7 +128,7 @@ export function SegmentList() {
             setQuery(e.target.value);
             setShown(PAGE);
           }}
-          className="w-full rounded-lg border border-hairline bg-surface-2 px-3 py-1.5 text-[13px] text-ink placeholder:text-ink-muted sm:w-64"
+          style={{ width: 220 }}
         />
         <Segmented
           label="Minimum efforts"
@@ -132,83 +141,52 @@ export function SegmentList() {
         />
       </div>
 
-      <Panel
-        title={`${matches.length.toLocaleString("en-GB")} ${matches.length === 1 ? "segment" : "segments"}`}
-      >
-        {matches.length === 0 ? (
-          <p className="px-4 py-6 text-[13px] text-ink-muted">No segments match.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse text-[13px]">
+      {matches.length === 0 ? (
+        <Empty>No segments match.</Empty>
+      ) : (
+        <Card flush>
+          <div className="table-wrap">
+            <table className="data">
               <thead>
-                <tr className="bg-surface-2 text-left text-[11px] uppercase tracking-wide text-ink-muted">
-                  <th className="px-4 py-2 font-medium">Segment</th>
-                  {COLUMNS.map((c) => (
-                    <th
-                      key={c.key}
-                      scope="col"
-                      aria-sort={
-                        sort.key !== c.key
-                          ? undefined
-                          : sort.dir === "asc"
-                            ? "ascending"
-                            : "descending"
-                      }
-                      className="px-3 py-2 text-right font-medium"
-                    >
-                      <button
-                        onClick={() => sortBy(c.key)}
-                        className="uppercase tracking-wide hover:text-ink-secondary"
-                      >
-                        {c.label}
-                        <span aria-hidden className="inline-block w-3 text-left">
-                          {sort.key === c.key ? (sort.dir === "asc" ? "↑" : "↓") : ""}
-                        </span>
-                      </button>
-                    </th>
-                  ))}
+                <tr>
+                  <th>Segment</th>
+                  {header("distance")}
+                  {header("grade")}
+                  <th>Cat</th>
+                  {header("efforts")}
+                  {header("best")}
+                  {header("last")}
                 </tr>
               </thead>
               <tbody>
                 {matches.slice(0, shown).map((s) => (
-                  <tr key={s.id} className="border-t border-hairline">
-                    <td className="px-4 py-2.5">
-                      <Link href={`/segments/${s.id}`} className="text-ink hover:underline">
-                        {s.name}
-                      </Link>{" "}
+                  <tr key={s.id}>
+                    <td className="name">
+                      <Link href={`/segments/${s.id}`}>{s.name}</Link>
+                      {s.city ? <span className="faint small"> · {s.city}</span> : null}
+                    </td>
+                    <td className="num">{km(s.distanceMeters, 2)} km</td>
+                    <td className="num">{s.meanGrade.toFixed(1)}%</td>
+                    <td>
                       <ClimbBadge category={s.climbCategory} />
-                      {s.city ? <div className="text-[11px] text-ink-muted">{s.city}</div> : null}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink">{s.efforts}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink">
-                      {clock(s.bestSeconds)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink-secondary">
-                      {day(s.lastAt)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink-secondary">
-                      {km(s.distanceMeters, 2)} km
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-ink-secondary">
-                      {s.meanGrade.toFixed(1)}%
-                    </td>
+                    <td className="num">{s.efforts}</td>
+                    <td className="num">{clock(s.bestSeconds)}</td>
+                    <td className="num muted">{day(s.lastAt)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        )}
-        {matches.length > shown ? (
-          <div className="border-t border-hairline px-4 py-3">
-            <button
-              onClick={() => setShown((n) => n + PAGE)}
-              className="rounded-md border border-hairline bg-surface-2 px-3 py-1.5 text-[13px] font-medium text-ink transition-colors hover:bg-surface-3"
-            >
-              Show more ({(matches.length - shown).toLocaleString("en-GB")} left)
-            </button>
-          </div>
-        ) : null}
-      </Panel>
+          {matches.length > shown ? (
+            <div style={{ padding: 10, borderTop: "1px solid var(--border)" }}>
+              <button className="btn" onClick={() => setShown((n) => n + PAGE)}>
+                Show more ({(matches.length - shown).toLocaleString("en-GB")} left)
+              </button>
+            </div>
+          ) : null}
+        </Card>
+      )}
     </Page>
   );
 }

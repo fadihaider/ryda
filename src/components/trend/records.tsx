@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { Panel } from "@/components/ui";
+import { Card, Empty } from "@/components/ui";
 import { PEAK_HR_WINDOWS, BEST_TIME_DISTANCES, type RideDetails } from "@/lib/analysis/details";
-import { clock, day, kmh } from "@/lib/format";
+import { clock, day, distanceName, durationName, kmh } from "@/lib/format";
 import type { RideSummary } from "@/lib/store/rides";
 
 interface Best {
@@ -24,45 +24,36 @@ function best(
   return found;
 }
 
-const th = "px-4 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-ink-muted";
-const td = "px-4 py-2 tabular-nums";
-
 function Table({ children, head }: { children: React.ReactNode; head: string[] }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full whitespace-nowrap text-[13px] text-ink">
+    <div className="table-wrap">
+      <table className="data">
         <thead>
           <tr>
-            {head.map((h) => (
-              <th key={h} scope="col" className={th}>
+            {head.map((h, i) => (
+              <th key={h} scope="col" className={i === 0 ? "" : "num"}>
                 {h}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-hairline">{children}</tbody>
+        <tbody>{children}</tbody>
       </table>
     </div>
   );
 }
 
-function RideLink({ ride }: { ride: RideSummary }) {
+function RideLink({ ride, children }: { ride: RideSummary; children: React.ReactNode }) {
   return (
-    <>
-      <Link
-        href={{ pathname: "/ride", query: { id: ride.id } }}
-        className="inline-block max-w-[14rem] truncate align-bottom text-ink-secondary underline-offset-2 hover:underline"
-      >
-        {ride.name}
-      </Link>{" "}
-      <span className="text-ink-muted">{day(ride.localDate)}</span>
-    </>
+    <Link href={{ pathname: "/ride", query: { id: ride.id } }} style={{ color: "inherit" }} title={`${ride.name}, ${day(ride.localDate)}`}>
+      {children}
+    </Link>
   );
 }
 
-const empty = <span className="text-ink-muted">–</span>;
+const speedCell = (metres: number, seconds: number) => `${clock(seconds)} · ${kmh(metres, seconds)} km/h`;
 
-const seconds = (s: number) => (s < 60 ? `${s} s` : `${s / 60} min`);
+const empty = <span className="faint">–</span>;
 
 export function PeakHeartRate({ rides, since }: { rides: RideSummary[]; since: string }) {
   const recent = rides.filter((r) => r.localDate >= since);
@@ -72,33 +63,31 @@ export function PeakHeartRate({ rides, since }: { rides: RideSummary[]; since: s
   }).filter((r) => r.all);
 
   return (
-    <Panel
-      title="Peak heart rate by duration"
-      note="Highest average heart rate held for each duration, in beats per minute, stops included. Measured, not modelled."
+    <Card
+      title="Peak heart rate by period"
+      hint="bpm"
+      note="Each figure links to the ride that set it. Highest average heart rate held for each duration, in beats per minute, stops included. Measured, not modelled."
     >
       {rows.length === 0 ? (
-        <p className="px-4 py-6 text-[13px] text-ink-muted">No rides with heart rate yet.</p>
+        <Empty>No rides with heart rate yet.</Empty>
       ) : (
-        <Table head={["Duration", "Last 90 days", "All time", "Set on"]}>
+        <Table head={["Duration", "Last 90 days", "All time"]}>
           {rows.map((r) => (
             <tr key={r.window}>
-              <th scope="row" className={`${td} text-left font-normal text-ink-secondary`}>
-                {seconds(r.window)}
-              </th>
-              <td className={td}>{r.recent ? Math.round(r.recent.value) : empty}</td>
-              <td className={`${td} font-semibold`}>{Math.round(r.all!.value)}</td>
-              <td className={td}>
-                <RideLink ride={r.all!.ride} />
+              <td className="muted">{durationName(r.window)}</td>
+              <td className="num">
+                {r.recent ? <RideLink ride={r.recent.ride}>{Math.round(r.recent.value)}</RideLink> : empty}
+              </td>
+              <td className="num">
+                <RideLink ride={r.all!.ride}>{Math.round(r.all!.value)}</RideLink>
               </td>
             </tr>
           ))}
         </Table>
       )}
-    </Panel>
+    </Card>
   );
 }
-
-const distance = (metres: number) => (metres === 160_934 ? "100 miles" : `${metres / 1000} km`);
 
 export function FastestDistances({ rides, since }: { rides: RideSummary[]; since: string }) {
   const recent = rides.filter((r) => r.localDate >= since);
@@ -108,33 +97,28 @@ export function FastestDistances({ rides, since }: { rides: RideSummary[]; since
   }).filter((r) => r.all);
 
   return (
-    <Panel
+    <Card
       title="Fastest distances"
-      note="Elapsed time over the distance, stops included, so a ride with a long café stop will not set one. The speed is the average over the whole distance."
+      hint="elapsed time"
+      note="Each figure links to the ride that set it. Elapsed time over the distance, stops included, so a ride with a long café stop will not set one. The speed is the average over the whole distance."
     >
       {rows.length === 0 ? (
-        <p className="px-4 py-6 text-[13px] text-ink-muted">
-          No ride is long enough for these distances yet.
-        </p>
+        <Empty>No ride is long enough for these distances yet.</Empty>
       ) : (
-        <Table head={["Distance", "All time", "Average", "Set on", "Last 90 days"]}>
+        <Table head={["Distance", "Last 90 days", "All time"]}>
           {rows.map((r) => (
             <tr key={r.metres}>
-              <th scope="row" className={`${td} text-left font-normal text-ink-secondary`}>
-                {distance(r.metres)}
-              </th>
-              <td className={`${td} font-semibold`}>{clock(r.all!.value)}</td>
-              <td className={td}>{kmh(r.metres, r.all!.value)} km/h</td>
-              <td className={td}>
-                <RideLink ride={r.all!.ride} />
+              <td className="muted">{distanceName(r.metres)}</td>
+              <td className="num">
+                {r.recent ? <RideLink ride={r.recent.ride}>{speedCell(r.metres, r.recent.value)}</RideLink> : empty}
               </td>
-              <td className={td}>
-                {r.recent ? `${clock(r.recent.value)} (${kmh(r.metres, r.recent.value)} km/h)` : empty}
+              <td className="num">
+                <RideLink ride={r.all!.ride}>{speedCell(r.metres, r.all!.value)}</RideLink>
               </td>
             </tr>
           ))}
         </Table>
       )}
-    </Panel>
+    </Card>
   );
 }

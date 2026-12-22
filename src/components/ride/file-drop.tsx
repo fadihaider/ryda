@@ -12,10 +12,11 @@ import type { ParsedRide } from "@/lib/ingest/fit";
  */
 export function FileDrop({
   onRide,
-  compact = false,
+  secondary = false,
 }: {
   onRide: (ride: ParsedRide) => void;
-  compact?: boolean;
+  /** Something else on the screen is the main thing to press. */
+  secondary?: boolean;
 }) {
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,73 +60,46 @@ export function FileDrop({
   );
 
   return (
-    <div className={compact ? "" : "mx-auto w-full max-w-2xl px-6 py-24"}>
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-        className={[
-          "rounded-xl border border-dashed transition-colors",
-          compact ? "px-4 py-5" : "px-8 py-14 text-center",
-          dragging
-            ? "border-[var(--brand)] bg-surface-2"
-            : "border-[var(--line-axis)] bg-surface-1",
-        ].join(" ")}
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+      className="drop"
+      data-over={dragging || undefined}
+    >
+      <button
+        className={`btn ${secondary ? "" : "primary"}`}
+        onClick={() => inputRef.current?.click()}
+        disabled={busy}
       >
-        {!compact && (
-          <h2 className="text-lg font-medium tracking-tight text-ink">
-            {busy ? "Reading your ride…" : "Drop a ride file"}
-          </h2>
-        )}
-        <p
-          className={[
-            "text-[13px] leading-relaxed text-ink-secondary",
-            compact ? "" : "mx-auto mt-2 max-w-md",
-          ].join(" ")}
-        >
-          <span className="font-mono text-[12px] text-ink">.fit</span>,{" "}
-          <span className="font-mono text-[12px] text-ink">.gpx</span> or{" "}
-          <span className="font-mono text-[12px] text-ink">.tcx</span>, gzipped or
-          not. Everything is read in your browser — nothing is uploaded.
-        </p>
-
-        <div className={compact ? "mt-3" : "mt-5"}>
-          <button
-            onClick={() => inputRef.current?.click()}
-            disabled={busy}
-            className="rounded-md bg-[var(--brand)] px-3.5 py-2 text-[13px] font-medium text-[var(--brand-contrast)] disabled:opacity-60"
-          >
-            {busy ? "Reading…" : "Choose a file"}
-          </button>
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".fit,.gpx,.tcx,.gz"
-            className="sr-only"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleFile(file);
-              e.target.value = "";
-            }}
-          />
+        {busy ? "Reading…" : "Choose a file"}
+      </button>
+      <span>
+        or drop a <code>.fit</code>, <code>.gpx</code> or <code>.tcx</code> here, gzipped or not. It
+        is read in your browser and nothing is uploaded.
+      </span>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".fit,.gpx,.tcx,.gz"
+        aria-label="Ride file"
+        className="sr-only"
+        // The button above opens it.
+        tabIndex={-1}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleFile(file);
+          e.target.value = "";
+        }}
+      />
+      {error ? (
+        <div className="notice error" role="alert" style={{ margin: 0, flexBasis: "100%" }}>
+          {error}
         </div>
-
-        {error ? (
-          <p
-            className={[
-              "text-[13px] leading-relaxed",
-              compact ? "mt-3" : "mx-auto mt-4 max-w-md",
-            ].join(" ")}
-            style={{ color: "var(--status-critical)" }}
-            role="alert"
-          >
-            {error}
-          </p>
-        ) : null}
-      </div>
+      ) : null}
     </div>
   );
 }

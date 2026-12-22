@@ -2,15 +2,15 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Plot, dayX, type PlotSeries } from "@/components/charts/plot";
+import { Chart, dayX } from "@/components/charts/chart";
 import { LinesMapLoader } from "@/components/map/lines-map-loader";
 import type { MapLine } from "@/components/map/lines-map";
-import { Key, Page, PageHeader, Panel, Stat, Stats, UpdatingNote } from "@/components/ui";
+import { Card, Empty, Page, PageHeader, Tile, Tiles, UpdatingNote } from "@/components/ui";
 import { decodePolyline } from "@/lib/analysis/track";
 import { clock, day, km, kmh } from "@/lib/format";
 import { useLibrary, type Updating } from "@/lib/store/library";
 import { getStreams, type RideSummary } from "@/lib/store/rides";
-import { fastest, findRoutes, type Route } from "./groups";
+import { average, fastest, findRoutes, type Route } from "./groups";
 import { timeGap, type TimeGap } from "./gap";
 import { GapChart } from "./gap-chart";
 
@@ -21,25 +21,22 @@ export function RouteView({ id }: { id: string }) {
     [rides, id],
   );
 
-  if (rides === null) {
+  if (rides === null || !route) {
     return (
       <Page>
         <UpdatingNote updating={updating} />
-        <p className="text-[13px] text-ink-muted">Loading your rides…</p>
-      </Page>
-    );
-  }
-  if (!route) {
-    return (
-      <Page>
-        <UpdatingNote updating={updating} />
-        <p className="text-[13px] text-ink-muted">That route is not in this browser&apos;s library.</p>
-        <Link
-          href="/routes"
-          className="mt-3 inline-block text-[13px] text-ink-secondary underline underline-offset-4 hover:text-ink"
-        >
-          All routes
-        </Link>
+        <Empty>
+          {rides === null ? (
+            "Loading your rides…"
+          ) : (
+            <>
+              That route is not in this browser&apos;s library.{" "}
+              <Link href="/routes" className="link">
+                All routes
+              </Link>
+            </>
+          )}
+        </Empty>
       </Page>
     );
   }
@@ -50,120 +47,99 @@ function RouteBody({ route, updating }: { route: Route; updating: Updating | nul
   const { rides } = route;
   const best = fastest(route);
   const latest = rides[rides.length - 1];
-  const distance = rides.reduce((sum, r) => sum + r.distanceMeters, 0) / rides.length;
+  const distance = average(route, "distanceMeters");
 
   const lines = useMemo<MapLine[]>(
-    () =>
-      rides.map((r) => ({
-        id: r.id,
-        points: decodePolyline(r.details!.track!),
-        color: "--ch-wbal",
-        width: 3,
-        opacity: 0.4,
-      })),
+    () => rides.map((r) => ({ id: r.id, points: decodePolyline(r.details!.track!), opacity: 0.4 })),
     [rides],
   );
-  const x = useMemo(() => rides.map((r) => dayX(r.localDate)), [rides]);
-  const series = useMemo<PlotSeries[]>(() => {
-    const values = rides.map((r) => r.movingSeconds);
-    return [
-      { color: "--ch-wbal", kind: "line", values },
-      { color: "--ch-wbal", kind: "points", values },
-    ];
-  }, [rides]);
+  const data = useMemo(
+    () => [rides.map((r) => dayX(r.localDate)), rides.map((r) => r.movingSeconds / 60)],
+    [rides],
+  );
 
   return (
     <Page>
       <PageHeader
+        below
         title={route.name}
-        aside={
-          <Link href="/routes" className="text-[13px] text-ink-secondary underline underline-offset-4 hover:text-ink">
-            All routes
-          </Link>
-        }
-      />
+        sub={`${rides.length} rides · ${km(distance)} km · ${Math.round(average(route, "elevationGainMeters")).toLocaleString("en-GB")} m`}
+      >
+        <Link href="/routes" className="btn ghost">
+          All routes
+        </Link>
+      </PageHeader>
       <UpdatingNote updating={updating} />
 
-      <Stats className="grid-cols-2 sm:grid-cols-4">
-        <Stat label="Ridden" value={rides.length} unit="times" />
-        <Stat label="Distance" value={km(distance)} unit="km" />
-        <Stat label="Best moving time" value={clock(best.movingSeconds)} hint={day(best.localDate)} />
-        <Stat label="Latest" value={clock(latest.movingSeconds)} hint={day(latest.localDate)} />
-      </Stats>
+      <Tiles>
+        <Tile label="Ridden" value={rides.length} unit="times" />
+        <Tile label="Distance" value={km(distance)} unit="km" />
+        <Tile label="Best time" value={clock(best.movingSeconds)} sub={day(best.localDate)} />
+        <Tile label="Latest" value={clock(latest.movingSeconds)} sub={day(latest.localDate)} />
+      </Tiles>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-2">
-        <Panel title="Where the attempts went" note="Lines overlap where the rides took the same road.">
-          <div className="h-[266px]">
+      <div className="grid g-main">
+        <Card title="Moving time by attempt" hint="lower is faster, stops left out">
+          <Chart
+            data={data}
+            height={262}
+            xTime
+            yLabel="minutes"
+            label="Moving time of each attempt, by date"
+            series={[{ color: "--ch-speed", kind: "linked" }]}
+            yFormat={(v) => String(+v.toFixed(1))}
+            tooltip={(i) => ({
+              head: day(rides[i].localDate),
+              rows: [
+                { label: "Moving time", value: clock(rides[i].movingSeconds), color: "--ch-speed" },
+                { label: "Speed", value: `${kmh(rides[i].distanceMeters, rides[i].movingSeconds)} km/h` },
+              ],
+            })}
+          />
+        </Card>
+        <section className="card" style={{ padding: 8 }}>
+          <div className="map" style={{ height: 300 }}>
             <LinesMapLoader lines={lines} label="Map of every attempt on this route" />
           </div>
-        </Panel>
-        <Panel title="Moving time by attempt" note="Lower is faster. Stops are left out.">
-          <Plot
-            x={x}
-            series={series}
-            format={clock}
-            label="Moving time of each attempt, by date"
-            readout={(i) => (
-              <>
-                <Key label={day(rides[i].localDate)} />
-                <Key color="--ch-wbal" label="Moving time">
-                  {clock(rides[i].movingSeconds)}
-                </Key>
-                <Key label="Speed">{`${kmh(rides[i].distanceMeters, rides[i].movingSeconds)} km/h`}</Key>
-              </>
-            )}
-          />
-        </Panel>
+        </section>
       </div>
 
-      <div className="mt-5">
-        <Panel
-          title="Attempts"
-          note="~ marks power estimated from speed and gradient. Heart rate is measured."
-        >
-          <AttemptsTable rides={rides} />
-        </Panel>
-      </div>
+      <Card title="Attempts" hint="~ marks power estimated from speed and gradient; heart rate is measured">
+        <AttemptsTable rides={rides} best={best} />
+      </Card>
 
-      <div className="mt-5">
-        <Compare rides={rides} best={best} />
-      </div>
+      <Compare rides={rides} best={best} />
     </Page>
   );
 }
 
-function AttemptsTable({ rides }: { rides: RideSummary[] }) {
+function AttemptsTable({ rides, best }: { rides: RideSummary[]; best: RideSummary }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[560px] border-collapse text-[13px]">
+    // Its own scroll, so comparing two stays in reach under a long history.
+    <div className="table-wrap" style={{ maxHeight: 330 }}>
+      <table className="data">
         <thead>
-          <tr className="bg-surface-2 text-left text-[11px] uppercase tracking-wide text-ink-muted">
-            <th className="px-4 py-2 font-medium">Ride</th>
-            <th className="px-3 py-2 text-right font-medium">Moving time</th>
-            <th className="px-3 py-2 text-right font-medium">Speed</th>
-            <th className="px-3 py-2 text-right font-medium">Heart rate</th>
-            <th className="px-3 py-2 text-right font-medium">Power</th>
-            <th className="px-4 py-2 text-right font-medium">Load</th>
+          <tr>
+            <th>Ride</th>
+            <th className="num">Moving time</th>
+            <th className="num">Speed</th>
+            <th className="num">Heart rate</th>
+            <th className="num">Power</th>
+            <th className="num">Load</th>
           </tr>
         </thead>
         <tbody>
           {[...rides].reverse().map((r) => (
-            <tr key={r.id} className="border-t border-hairline">
-              <td className="px-4 py-2.5">
-                <Link
-                  href={{ pathname: "/ride", query: { id: r.id } }}
-                  className="text-ink hover:underline"
-                >
-                  {day(r.localDate)}
-                </Link>
+            <tr key={r.id} className={r.id === best.id ? "sel" : ""}>
+              <td className="name">
+                <Link href={{ pathname: "/ride", query: { id: r.id } }}>{day(r.localDate)}</Link>{" "}
+                {r.id === best.id ? <span className="pill accent">Best</span> : null}
               </td>
-              <td className="px-3 py-2.5 text-right text-ink">{clock(r.movingSeconds)}</td>
-              <td className="px-3 py-2.5 text-right text-ink-secondary">
-                {kmh(r.distanceMeters, r.movingSeconds)} km/h
-              </td>
-              <td className="px-3 py-2.5 text-right text-ink-secondary">{heartRate(r)}</td>
-              <td className="px-3 py-2.5 text-right text-ink-secondary">{power(r)}</td>
-              <td className="px-4 py-2.5 text-right text-ink-secondary">{Math.round(r.load)}</td>
+              <td className="num">{clock(r.movingSeconds)}</td>
+              <td className="num">{kmh(r.distanceMeters, r.movingSeconds)} km/h</td>
+              <td className="num">{heartRate(r)}</td>
+              <td className="num">{power(r)}</td>
+              <td className="num">{Math.round(r.load)}</td>
             </tr>
           ))}
         </tbody>
@@ -192,14 +168,13 @@ function Compare({ rides, best }: { rides: RideSummary[]; best: RideSummary }) {
     rides.find((r) => r.id === picked.b) ??
     [best, ...[...rides].reverse()].find((r) => r.id !== a.id)!;
 
-  const select = (which: "a" | "b", token: string, current: RideSummary) => (
-    <span className="flex items-center gap-1.5">
-      <Key color={token} label={which.toUpperCase()} />
+  const select = (which: "a" | "b", current: RideSummary) => (
+    <span className="row" style={{ gap: 6 }}>
+      {which.toUpperCase()}
       <select
         aria-label={`Attempt ${which.toUpperCase()}`}
         value={current.id}
         onChange={(e) => setPicked((p) => ({ ...p, [which]: e.target.value }))}
-        className="rounded-md border border-hairline bg-surface-2 px-2 py-1 text-[12px] text-ink"
       >
         {[...rides].reverse().map((r) => (
           <option key={r.id} value={r.id}>
@@ -230,51 +205,50 @@ function Compare({ rides, best }: { rides: RideSummary[]; best: RideSummary }) {
   ];
 
   return (
-    <Panel
+    <Card
       title="Compare two attempts"
       aside={
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          {select("a", "--ride-1", a)}
-          {select("b", "--ride-2", b)}
-        </div>
+        <span className="legend">
+          {select("a", a)}
+          {select("b", b)}
+        </span>
       }
       note="Differences are A minus B. Stops are left out of the gap, which is measured over the shorter of the two rides."
     >
       {a.id === b.id ? (
-        <p className="px-4 py-4 text-[13px] text-ink-muted">Choose two different attempts.</p>
+        <Empty>Choose two different attempts.</Empty>
       ) : (
         <>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[420px] border-collapse text-[13px]">
+          <div className="table-wrap">
+            <table className="data">
               <thead>
-                <tr className="bg-surface-2 text-left text-[11px] uppercase tracking-wide text-ink-muted">
-                  <th className="px-4 py-2 font-medium">
+                <tr>
+                  <th>
                     <span className="sr-only">Measure</span>
                   </th>
-                  <th className="px-3 py-2 text-right font-medium">A</th>
-                  <th className="px-3 py-2 text-right font-medium">B</th>
-                  <th className="px-4 py-2 text-right font-medium">A minus B</th>
+                  <th className="num">A</th>
+                  <th className="num">B</th>
+                  <th className="num">A minus B</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map(([label, left, right, diff]) => (
-                  <tr key={label} className="border-t border-hairline">
-                    <td className="px-4 py-2.5 text-ink-secondary">{label}</td>
-                    <td className="px-3 py-2.5 text-right text-ink">{left}</td>
-                    <td className="px-3 py-2.5 text-right text-ink">{right}</td>
-                    <td className="px-4 py-2.5 text-right text-ink-secondary">{diff}</td>
+                  <tr key={label}>
+                    <td className="muted">{label}</td>
+                    <td className="num">{left}</td>
+                    <td className="num">{right}</td>
+                    <td className="num muted">{diff}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <div className="border-t border-hairline">
-            <h3 className="px-4 pt-3 text-[12px] font-medium text-ink-secondary">Time gap over distance</h3>
+          <div style={{ marginTop: 14 }}>
             <GapSection key={`${a.id}/${b.id}`} a={a.id} b={b.id} />
           </div>
         </>
       )}
-    </Panel>
+    </Card>
   );
 }
 
@@ -292,9 +266,7 @@ function GapSection({ a, b }: { a: string; b: string }) {
     };
   }, [a, b]);
 
-  if (gap === undefined) return <p className="px-4 py-4 text-[13px] text-ink-muted">Loading samples…</p>;
-  if (gap === null) {
-    return <p className="px-4 py-4 text-[13px] text-ink-muted">These rides have no stored samples to compare.</p>;
-  }
+  if (gap === undefined) return <Empty>Loading samples…</Empty>;
+  if (gap === null) return <Empty>These rides have no stored samples to compare.</Empty>;
   return <GapChart gap={gap} />;
 }

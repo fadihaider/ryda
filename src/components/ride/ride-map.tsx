@@ -1,176 +1,249 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 // v6 is ESM-only and ships no default export — named imports are required.
 import {
-  Map as MlMap,
   Marker,
-  NavigationControl,
+  Popup,
   type ExpressionSpecification,
+  type GeoJSONSource,
+  type Map as MlMap,
 } from "maplibre-gl";
+import { boundsOf, createMap, MAP_UNAVAILABLE } from "@/components/map/base";
 import type { CursorStore, Selection } from "@/lib/cursor-store";
-import { boundsOf, isDark, mapStyle } from "@/components/map/base";
+import { cssVar, useTheme } from "@/lib/theme";
 import "maplibre-gl/dist/maplibre-gl.css";
+
+export interface MapChannel {
+  /** Values used to colour the trace; same sample count as latlng/2. */
+  values: ArrayLike<number>;
+  /** CSS custom property for this channel's hue. */
+  color: string;
+}
 
 export interface RideMapProps {
   latlng: Float64Array;
-  /** Values used to colour the trace; same sample count as latlng/2. */
-  channel: Float32Array | Float64Array;
   /** Cumulative metres — needed to align colour stops with the line. */
   distance: Float64Array;
-  /** CSS custom property for this channel's hue. */
-  colorToken: string;
+  /** Colour the trace by magnitude, or null for the plain accent line. */
+  channel: MapChannel | null;
+  /** Stretches to pick out, with what to say about each on hover. */
+  highlights: { from: number; to: number; label: string }[];
   cursor: CursorStore;
   selection: Selection | null;
 }
 
+type LngLat = [number, number];
+
+/** Overlays go under this; it is the last one added. */
+const PADDING = 24;
+
 export function RideMap({
   latlng,
-  channel,
   distance,
-  colorToken,
+  channel,
+  highlights,
   cursor,
   selection,
 }: RideMapProps) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<MlMap | null>(null);
-  const markerRef = useRef<Marker | null>(null);
-  const readyRef = useRef(false);
+  const [map, setMap] = useState<MlMap | null>(null);
+  const [failed, setFailed] = useState(false);
+  const theme = useTheme();
+  const coords = useMemo(() => toCoordinates(latlng), [latlng]);
 
-  // --- create the map once ------------------------------------------------
+  // --- create the map, once per ride and theme -----------------------------
+  // `map` is only set once its sources exist, so the effects below that draw on
+  // it run again whenever it is rebuilt.
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || latlng.length < 4) return;
-
-    const coords = toCoordinates(latlng);
-    const bounds = boundsOf(coords);
-
-    const map = new MlMap({
-      container: host,
-      style: mapStyle(),
-      bounds,
-      fitBoundsOptions: { padding: 48 },
-      attributionControl: { compact: true },
-      // Terrain wants pitch headroom; the plan calls for a 3D route view next.
-      maxPitch: 85,
-    });
-    mapRef.current = map;
-
-    // Exposed so scripts/capture.mjs can wait for tiles instead of guessing at
-    // a sleep duration. Development only — never shipped to production.
-    if (process.env.NODE_ENV !== "production") {
-      (window as unknown as { __rydaMap?: MlMap }).__rydaMap = map;
+    if (!host || coords.length < 2) return;
+    const made = createMap(host, theme, boundsOf(coords), PADDING);
+    if (!made) {
+      setFailed(true);
+      return;
     }
 
-    map.addControl(new NavigationControl({ showCompass: false }), "top-right");
-    map.scrollZoom.setWheelZoomRate(1 / 300);
-
-    const marker = new Marker({ element: buildMarker(colorToken) });
-    markerRef.current = marker;
-
-    map.on("load", () => {
-      readyRef.current = true;
-      map.addSource("route", {
+    made.once("style.load", () => {
+      const casing = cssVar("--page");
+      const round = { "line-cap": "round", "line-join": "round" } as const;
+      // line-gradient reads ["line-progress"], which only exists when the
+      // source computes line metrics.
+      made.addSource("route", { type: "geojson", lineMetrics: true, data: line(coords) });
+      made.addSource("highlights", { type: "geojson", data: collection([]) });
+      made.addSource("selection", { type: "geojson", data: collection([]) });
+      made.addSource("ends", {
         type: "geojson",
-        // line-gradient reads ["line-progress"], which only exists when the
-        // source computes line metrics.
-        lineMetrics: true,
-        data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } },
+        data: collection([
+          point(coords[0], { color: cssVar("--s-green") }),
+          point(coords[coords.length - 1], { color: cssVar("--s-red") }),
+        ]),
       });
-
-      // A dark casing under the trace keeps it legible over both pale roads
-      // and dark hillshade.
-      map.addLayer({
+      made.addLayer({
         id: "route-casing",
         type: "line",
         source: "route",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": isDark() ? "#000000" : "#ffffff",
-          "line-opacity": 0.55,
-          "line-width": 7,
-        },
+        layout: round,
+        paint: { "line-color": casing, "line-width": 6.5, "line-opacity": 0.75 },
       });
-
-      map.addLayer({
+      made.addLayer({
         id: "route",
         type: "line",
         source: "route",
-        layout: { "line-cap": "round", "line-join": "round" },
+        layout: round,
+        paint: { "line-color": cssVar("--accent"), "line-width": 3 },
+      });
+      made.addLayer({
+        id: "highlights",
+        type: "line",
+        source: "highlights",
+        layout: round,
+        paint: { "line-color": cssVar("--s-orange"), "line-width": 5 },
+      });
+      made.addLayer({
+        id: "selection",
+        type: "line",
+        source: "selection",
+        layout: round,
+        paint: { "line-color": cssVar("--text-primary"), "line-width": 6, "line-opacity": 0.9 },
+      });
+      made.addLayer({
+        id: "ends",
+        type: "circle",
+        source: "ends",
         paint: {
-          "line-width": 4,
-          "line-gradient": gradientFor(channel, distance, colorToken, host),
+          "circle-radius": 5,
+          "circle-color": ["get", "color"],
+          "circle-stroke-color": casing,
+          "circle-stroke-width": 2,
         },
       });
-
-      marker.setLngLat(coords[0] as [number, number]).addTo(map);
+      setMap(made);
     });
 
     return () => {
-      readyRef.current = false;
-      marker.remove();
-      map.remove();
-      mapRef.current = null;
-      markerRef.current = null;
+      setMap(null);
+      made.remove();
     };
-    // Route geometry is fixed for a ride; channel/colour changes are handled
-    // by the effects below rather than by rebuilding the map.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [latlng]);
+  }, [coords, theme]);
 
-  // --- recolour when the channel changes ----------------------------------
+  // --- colour by channel ---------------------------------------------------
   useEffect(() => {
-    const map = mapRef.current;
-    const host = hostRef.current;
-    if (!map || !host) return;
-    const apply = () => {
-      if (!map.getLayer("route")) return;
-      map.setPaintProperty("route", "line-gradient", gradientFor(channel, distance, colorToken, host));
-    };
-    if (readyRef.current) apply();
-    else map.once("load", apply);
+    if (!map) return;
+    map.setPaintProperty(
+      "route",
+      "line-gradient",
+      channel ? gradientFor(channel, distance) : undefined,
+    );
+    map.setPaintProperty("route", "line-width", channel ? 4 : 3);
+  }, [map, channel, distance]);
 
-    const el = markerRef.current?.getElement();
-    if (el) el.style.background = `var(${colorToken})`;
-  }, [channel, distance, colorToken]);
-
-  // --- follow the scrub cursor, imperatively -------------------------------
+  // --- climbs --------------------------------------------------------------
   useEffect(() => {
-    const unsubscribe = cursor.subscribe((idx) => {
-      const marker = markerRef.current;
-      if (!marker) return;
-      const el = marker.getElement();
-      if (idx === null || idx * 2 + 1 >= latlng.length) {
-        el.style.opacity = "0";
-        return;
-      }
-      el.style.opacity = "1";
-      marker.setLngLat([latlng[idx * 2 + 1], latlng[idx * 2]]);
-    });
-    return unsubscribe;
-  }, [cursor, latlng]);
+    if (!map) return;
+    map.getSource<GeoJSONSource>("highlights")?.setData(
+      collection(highlights.map((h) => line(coords.slice(h.from, h.to + 1), { label: h.label }))),
+    );
+  }, [map, coords, highlights]);
 
-  // --- zoom to a selected range -------------------------------------------
+  // --- selected range: drawn over the route, and zoomed to ------------------
+  const zoomed = useRef(false);
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !readyRef.current) return;
-    if (!selection) {
-      map.fitBounds(boundsOf(toCoordinates(latlng)), { padding: 48, duration: 600 });
-      return;
+    if (!map) return;
+    const part = selection ? coords.slice(selection.from, selection.to + 1) : [];
+    map
+      .getSource<GeoJSONSource>("selection")
+      ?.setData(collection(part.length > 1 ? [line(part)] : []));
+    // Picking a part can grow the card beside the map; measure before fitting.
+    map.resize();
+    if (part.length > 1) {
+      map.fitBounds(boundsOf(part), { padding: 48, maxZoom: 15, duration: 600 });
+      zoomed.current = true;
+    } else if (zoomed.current) {
+      map.fitBounds(boundsOf(coords), { padding: PADDING, duration: 600 });
+      zoomed.current = false;
     }
-    const slice = latlng.subarray(selection.from * 2, (selection.to + 1) * 2);
-    if (slice.length < 4) return;
-    map.fitBounds(boundsOf(toCoordinates(slice)), { padding: 72, duration: 600 });
-  }, [selection, latlng]);
+  }, [map, coords, selection]);
 
-  return <div ref={hostRef} className="h-full w-full" />;
+  // --- the scrub cursor, both ways, never through React ---------------------
+  useEffect(() => {
+    if (!map) return;
+    const dot = document.createElement("div");
+    dot.className = "map-cursor";
+    dot.style.visibility = "hidden";
+    const marker = new Marker({ element: dot }).setLngLat(coords[0]).addTo(map);
+    const unsubscribe = cursor.subscribe((idx) => {
+      const at = idx === null ? undefined : coords[idx];
+      dot.style.visibility = at ? "visible" : "hidden";
+      if (at) marker.setLngLat(at);
+    });
+
+    const popup = new Popup({
+      closeButton: false,
+      closeOnClick: false,
+      className: "map-tip",
+      offset: 10,
+    });
+    // Nearest point on screen, from a thinned-out copy of the track.
+    const step = Math.max(1, Math.floor(coords.length / 4000));
+    const reach = 15 ** 2;
+    map.on("mousemove", (e) => {
+      let nearest: number | null = null;
+      let best = reach;
+      for (let i = 0; i < coords.length; i += step) {
+        const at = map.project(coords[i]);
+        const d = (at.x - e.point.x) ** 2 + (at.y - e.point.y) ** 2;
+        if (d < best) {
+          best = d;
+          nearest = i;
+        }
+      }
+      cursor.set(nearest);
+      const climb = map.queryRenderedFeatures(e.point, { layers: ["highlights"] })[0];
+      if (climb) popup.setLngLat(e.lngLat).setText(String(climb.properties.label)).addTo(map);
+      else popup.remove();
+    });
+    const leave = () => {
+      cursor.set(null);
+      popup.remove();
+    };
+    map.getCanvas().addEventListener("mouseleave", leave);
+    return () => {
+      unsubscribe();
+      marker.remove();
+      popup.remove();
+    };
+  }, [map, coords, cursor]);
+
+  if (coords.length < 2) return <div className="empty">No GPS data (indoor or manual ride)</div>;
+  if (failed) return <div className="empty">{MAP_UNAVAILABLE}</div>;
+  return (
+    <div ref={hostRef} role="group" aria-label="Map of the ride" className="h-full w-full" />
+  );
 }
 
-function toCoordinates(latlng: Float64Array): [number, number][] {
-  const out: [number, number][] = [];
+function toCoordinates(latlng: Float64Array): LngLat[] {
+  const out: LngLat[] = [];
   for (let i = 0; i + 1 < latlng.length; i += 2) out.push([latlng[i + 1], latlng[i]]);
   return out;
 }
+
+const line = (coordinates: LngLat[], properties = {}): GeoJSON.Feature => ({
+  type: "Feature",
+  properties,
+  geometry: { type: "LineString", coordinates },
+});
+
+const point = (coordinates: LngLat, properties = {}): GeoJSON.Feature => ({
+  type: "Feature",
+  properties,
+  geometry: { type: "Point", coordinates },
+});
+
+const collection = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({
+  type: "FeatureCollection",
+  features,
+});
 
 /**
  * Colour the trace by magnitude using a single-hue ramp — the sequential rule.
@@ -178,19 +251,16 @@ function toCoordinates(latlng: Float64Array): [number, number][] {
  * the climbs without needing a legend.
  */
 function gradientFor(
-  channel: ArrayLike<number>,
+  { values, color }: MapChannel,
   distance: ArrayLike<number>,
-  colorToken: string,
-  host: HTMLElement,
 ): ExpressionSpecification {
-  const styles = getComputedStyle(host);
-  const base = styles.getPropertyValue(colorToken).trim() || "#3987e5";
-  const surface = styles.getPropertyValue("--surface-2").trim() || "#1a1c20";
+  const base = cssVar(color);
+  const surface = cssVar("--surface-2");
 
-  const { lo, hi } = percentileRange(channel, 0.02, 0.98);
+  const { lo, hi } = percentileRange(values, 0.02, 0.98);
   const span = hi - lo || 1;
 
-  const n = Math.min(channel.length, distance.length);
+  const n = Math.min(values.length, distance.length);
   const start = distance[0] ?? 0;
   const total = (distance[n - 1] ?? 0) - start || 1;
 
@@ -200,76 +270,36 @@ function gradientFor(
   // array instead.
   const STOPS = 160;
   const expr: unknown[] = ["interpolate", ["linear"], ["line-progress"]];
-  let cursor = 0;
+  let at = 0;
   for (let s = 0; s < STOPS; s++) {
     const t = s / (STOPS - 1);
     const targetDistance = start + t * total;
-    while (cursor < n - 1 && distance[cursor + 1] < targetDistance) cursor++;
-    const norm = clamp01((channel[cursor] - lo) / span);
+    while (at < n - 1 && distance[at + 1] < targetDistance) at++;
+    const norm = Math.min(1, Math.max(0, (values[at] - lo) / span));
     // The low end still has to read as the route. Mixing all the way down to
     // the surface makes coasting segments vanish into a dark basemap and its
     // casing, which looks like a broken trace rather than low power. Starting
-    // at 55% keeps the whole line legible while leaving clear headroom for
+    // at 45% keeps the whole line legible while leaving clear headroom for
     // magnitude.
-    expr.push(t, mix(surface, base, 0.55 + norm * 0.45));
+    expr.push(t, mix(surface, base, 0.45 + (Number.isFinite(norm) ? norm : 0) * 0.55));
   }
   return expr as ExpressionSpecification;
 }
 
 /** Trim outliers so one GPS spike doesn't flatten the whole colour range. */
-function percentileRange(
-  values: ArrayLike<number>,
-  low: number,
-  high: number,
-): { lo: number; hi: number } {
-  const finite: number[] = [];
-  for (let i = 0; i < values.length; i++) {
-    if (Number.isFinite(values[i])) finite.push(values[i]);
-  }
+function percentileRange(values: ArrayLike<number>, low: number, high: number) {
+  const finite = Array.from(values).filter(Number.isFinite);
   if (finite.length === 0) return { lo: 0, hi: 1 };
   finite.sort((a, b) => a - b);
   const at = (p: number) => finite[Math.min(finite.length - 1, Math.floor(p * finite.length))];
   return { lo: at(low), hi: at(high) };
 }
 
-const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
-
+/** Between two #rrggbb colours. */
 function mix(from: string, to: string, t: number): string {
-  const a = hexToRgb(from);
-  const b = hexToRgb(to);
-  if (!a || !b) return to;
-  const r = Math.round(a[0] + (b[0] - a[0]) * t);
-  const g = Math.round(a[1] + (b[1] - a[1]) * t);
-  const bl = Math.round(a[2] + (b[2] - a[2]) * t);
-  return `rgb(${r}, ${g}, ${bl})`;
-}
-
-function hexToRgb(hex: string): [number, number, number] | null {
-  const m = hex.trim().replace("#", "");
-  if (m.length !== 3 && m.length !== 6) return null;
-  const full =
-    m.length === 3
-      ? m
-          .split("")
-          .map((c) => c + c)
-          .join("")
-      : m;
-  const n = parseInt(full, 16);
-  if (Number.isNaN(n)) return null;
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-function buildMarker(colorToken: string): HTMLElement {
-  const el = document.createElement("div");
-  el.style.cssText = [
-    "width:14px",
-    "height:14px",
-    "border-radius:9999px",
-    `background:var(${colorToken})`,
-    "box-shadow:0 0 0 3px var(--surface-1), 0 2px 6px rgba(0,0,0,0.45)",
-    "opacity:0",
-    "transition:opacity 120ms ease",
-    "pointer-events:none",
-  ].join(";");
-  return el;
+  const channel = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const rgb = [0, 1, 2].map((i) =>
+    Math.round(channel(from, i) + (channel(to, i) - channel(from, i)) * t),
+  );
+  return `rgb(${rgb.join(", ")})`;
 }

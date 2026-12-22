@@ -1,12 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { RiderForm } from "@/components/rider/rider-form";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { Card, Page, PageHeader, Segmented } from "@/components/ui";
 import { signIn, signOut, signUp, useSession } from "@/lib/auth-client";
+import { DEFAULT_SETTINGS, loadSettings, type RiderSettings } from "@/lib/rider-settings";
+import { onLibraryChange } from "@/lib/store/library";
 import { StravaPanel } from "./strava-panel";
 import { SyncPanel } from "./sync-panel";
 
 /**
- * Sign in, and everything that only makes sense once signed in.
+ * Rider numbers, display, and everything that only makes sense once signed in.
  *
  * An account is optional on purpose. Rides parse and analyse entirely in the
  * browser and the app works with no account at all; signing in adds durability
@@ -15,38 +20,79 @@ import { SyncPanel } from "./sync-panel";
 export function AccountPanel({ signUpOpen }: { signUpOpen: boolean }) {
   const { data: session, isPending } = useSession();
 
-  return (
-    <div className="mx-auto w-full max-w-[720px] px-6 py-8">
-      <h1 className="text-xl font-medium tracking-tight text-ink">Account</h1>
-      <p className="mt-1 max-w-prose text-[13px] leading-relaxed text-ink-secondary">
-        Rides live in this browser by default, which means clearing site data
-        loses them and nothing appears on your phone. An account keeps a copy on
-        the server and is what the iOS app reads.
-      </p>
+  // Server render must match the client's first paint, so start from defaults
+  // and adopt the stored settings after mount.
+  const [settings, setSettings] = useState<RiderSettings>(DEFAULT_SETTINGS);
+  useEffect(() => {
+    const read = () => setSettings(loadSettings());
+    read();
+    // A sync can bring settings changed on another device.
+    return onLibraryChange(read);
+  }, []);
 
-      {isPending ? (
-        <p className="mt-6 text-[13px] text-ink-muted">Checking…</p>
-      ) : session ? (
-        <>
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hairline bg-surface-1 px-4 py-3">
-            <div>
-              <div className="text-[13px] text-ink">{session.user.email}</div>
-              <div className="text-[12px] text-ink-muted">Signed in</div>
-            </div>
-            <button
-              onClick={() => signOut()}
-              className="rounded-md border border-hairline bg-surface-2 px-3 py-1.5 text-[12px] font-medium text-ink transition-colors hover:bg-surface-3"
-            >
+  const rider = (
+    <div className="stack">
+      <Card title="Rider" hint="saved as you type">
+        {settings.configured ? null : (
+          <div className="notice">
+            Until you set these, power is modelled against a default 75 kg rider, so every
+            wattage on screen is a guess about someone else.
+          </div>
+        )}
+        <RiderForm settings={settings} onChange={setSettings} />
+      </Card>
+    </div>
+  );
+  const account = (
+    <div className="stack">
+      <Card title="Display">
+        <div className="field">
+          <span style={{ fontWeight: 500 }}>Theme</span>
+          <div className="row">
+            <ThemeToggle className="btn small" />
+          </div>
+        </div>
+      </Card>
+      <Card title="Account">
+        {isPending ? (
+          <p className="muted" style={{ margin: 0 }}>Checking…</p>
+        ) : session ? (
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <dl className="kv" style={{ margin: 0 }}>
+              <dt>Signed in as</dt>
+              <dd>{session.user.email}</dd>
+            </dl>
+            <button className="btn" onClick={() => signOut()}>
               Sign out
             </button>
           </div>
-          <SyncPanel />
+        ) : (
+          <SignInForm signUpOpen={signUpOpen} />
+        )}
+        <div className="note">
+          Rides live in this browser by default, so clearing site data loses them. An account
+          keeps a copy on the server and is what the iOS app reads.
+        </div>
+      </Card>
+      {session ? (
+        <>
           <StravaPanel />
+          <SyncPanel />
         </>
-      ) : (
-        <SignInForm signUpOpen={signUpOpen} />
-      )}
+      ) : null}
     </div>
+  );
+  // Signed out, the form goes first so it is not buried under the rider form on a phone.
+  const signedOut = !isPending && !session;
+
+  return (
+    <Page>
+      <PageHeader title="Settings" />
+      <div className="grid items-start min-[1240px]:grid-cols-2">
+        {signedOut ? account : rider}
+        {signedOut ? rider : account}
+      </div>
+    </Page>
   );
 }
 
@@ -71,80 +117,60 @@ function SignInForm({ signUpOpen }: { signUpOpen: boolean }) {
   }
 
   return (
-    <form onSubmit={submit} className="mt-6 max-w-[380px] rounded-xl border border-hairline bg-surface-1 p-5">
+    <form onSubmit={submit}>
       {signUpOpen ? (
-      <div className="inline-flex rounded-lg border border-hairline bg-surface-2 p-0.5">
-        {(["in", "up"] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => setMode(m)}
-            aria-pressed={mode === m}
-            className={[
-              "rounded-md px-3 py-1 text-[12px] font-medium transition-colors",
-              mode === m
-                ? "bg-surface-1 text-ink shadow-[var(--shadow-card)]"
-                : "text-ink-muted hover:text-ink-secondary",
-            ].join(" ")}
-          >
-            {m === "in" ? "Sign in" : "Create account"}
-          </button>
-        ))}
-      </div>
-      ) : null}
-
-      <div className={`${signUpOpen ? "mt-4 " : ""}flex flex-col gap-3`}>
-        {mode === "up" ? (
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[12px] text-ink-secondary">Name</span>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="name"
-              className="rounded-md border border-hairline bg-surface-2 px-2.5 py-1.5 text-[13px] text-ink"
+        <div className="field">
+          <span style={{ fontWeight: 500 }}>Mode</span>
+          <div className="row">
+            <Segmented
+              label="Mode"
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: "in", label: "Sign in" },
+                { value: "up", label: "Create account" },
+              ]}
             />
-          </label>
-        ) : null}
-
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[12px] text-ink-secondary">Email</span>
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoComplete="email"
-            className="rounded-md border border-hairline bg-surface-2 px-2.5 py-1.5 text-[13px] text-ink"
-          />
-        </label>
-
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[12px] text-ink-secondary">
-            Password
-            <span className="ml-1.5 text-ink-muted">at least 10 characters</span>
-          </span>
-          <input
-            type="password"
-            required
-            minLength={10}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete={mode === "in" ? "current-password" : "new-password"}
-            className="rounded-md border border-hairline bg-surface-2 px-2.5 py-1.5 text-[13px] text-ink"
-          />
-        </label>
-
-        {error ? (
-          <p className="text-[12px]" style={{ color: "var(--status-critical)" }}>
-            {error}
-          </p>
-        ) : null}
-
-        <button
-          type="submit"
-          disabled={busy}
-          className="mt-1 rounded-md bg-[var(--brand)] px-3 py-2 text-[13px] font-medium text-[var(--brand-contrast)] transition-opacity disabled:opacity-60"
-        >
+          </div>
+        </div>
+      ) : null}
+      {mode === "up" ? (
+        <div className="field">
+          <label htmlFor="acc-name">Name</label>
+          <input id="acc-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+        </div>
+      ) : null}
+      <div className="field">
+        <label htmlFor="acc-email">Email</label>
+        <input
+          id="acc-email"
+          type="email"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          autoComplete="email"
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="acc-password">Password</label>
+        <input
+          id="acc-password"
+          type="password"
+          required
+          minLength={10}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete={mode === "in" ? "current-password" : "new-password"}
+        />
+        <div className="help">At least 10 characters.</div>
+      </div>
+      {error ? (
+        <div className="notice error" style={{ marginTop: 12, marginBottom: 0 }}>
+          {error}
+        </div>
+      ) : null}
+      <div className="row" style={{ marginTop: 12 }}>
+        <button type="submit" className="btn primary" disabled={busy}>
           {busy ? "…" : mode === "in" ? "Sign in" : "Create account"}
         </button>
       </div>

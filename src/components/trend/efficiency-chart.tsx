@@ -1,17 +1,20 @@
 "use client";
 
 import { useMemo } from "react";
-import { dayX, Plot, type PlotSeries } from "@/components/charts/plot";
-import { Key, Panel } from "@/components/ui";
+import { Chart, dayX, type ChartSeries, type Tip } from "@/components/charts/chart";
+import { Card, Empty } from "@/components/ui";
 import { day } from "@/lib/format";
 import type { RideSummary } from "@/lib/store/rides";
 import { dayNumber, trailingMean } from "./weekly";
 
-const format = (v: number) => v.toFixed(2);
+const SERIES: ChartSeries[] = [
+  { color: "--ch-speed", kind: "points" },
+  { color: "--ch-speed", kind: "line", width: 2 },
+];
 
 /** Metres travelled per heartbeat. Each ride's mean also averages the 42 days before it. */
 export function EfficiencyChart({ rides, from }: { rides: RideSummary[]; from: string | null }) {
-  const { points, x, series } = useMemo(() => {
+  const { points, data } = useMemo(() => {
     const all = rides
       .filter((r) => r.meanHeartRate && r.movingSeconds > 0 && r.distanceMeters > 0)
       .sort((a, b) => a.localDate.localeCompare(b.localDate))
@@ -24,43 +27,46 @@ export function EfficiencyChart({ rides, from }: { rides: RideSummary[]; from: s
     const points = all
       .map((p, i) => ({ ...p, mean: mean[i] }))
       .filter((p) => from === null || p.ride.localDate >= from);
-    const series: PlotSeries[] = [
-      { color: "--ch-hr", kind: "points", values: points.map((p) => p.value) },
-      { color: "--ch-hr", kind: "line", values: points.map((p) => p.mean), dashed: true },
+    const data = [
+      points.map((p) => dayX(p.ride.localDate)),
+      points.map((p) => p.value),
+      points.map((p) => p.mean),
     ];
-    return { points, x: points.map((p) => dayX(p.ride.localDate)), series };
+    return { points, data };
   }, [rides, from]);
 
+  const tooltip = (i: number): Tip | null => {
+    const p = points[i];
+    if (!p) return null;
+    return {
+      head: `${day(p.ride.localDate)} · ${p.ride.name}`,
+      rows: [
+        { label: "Ride", value: `${p.value.toFixed(2)} m/beat`, color: "--ch-speed" },
+        ...(p.mean !== null ? [{ label: "42-day mean", value: p.mean.toFixed(2) }] : []),
+      ],
+    };
+  };
+
   return (
-    <Panel
+    <Card
       title="Efficiency"
-      note="Metres covered for each heartbeat: higher means more distance for the same effort. Wind, hills, stops and heat all move it, so look for the direction of the dashed line over weeks, not for a single ride. The line appears once three rides fall in its 42 days."
+      hint="metres per heartbeat · line is the 42-day mean"
+      note="Metres covered for each heartbeat: higher means more distance for the same effort. Wind, hills, stops and heat all move it, so look for the direction of the line over weeks, not for a single ride. The line appears once three rides fall in its 42 days."
     >
       {points.length === 0 ? (
-        <p className="px-4 py-6 text-[13px] text-ink-muted">
-          No rides in this period have heart rate.
-        </p>
+        <Empty>No rides in this period have heart rate.</Empty>
       ) : (
-        <Plot
-          x={x}
-          series={series}
-          format={format}
-          label="Metres per heartbeat for each ride"
-          readout={(i) => (
-            <>
-              <span className="text-[12px] text-ink-muted">
-                {points[i].ride.name}, {day(points[i].ride.localDate)}
-              </span>
-              <Key color="--ch-hr" label="Ride">
-                {points[i].value.toFixed(2)} m/beat
-              </Key>
-              {points[i].mean !== null ? (
-                <Key label="42-day mean">{points[i].mean!.toFixed(2)}</Key>
-              ) : null}
-            </>
-          )}
-        />
+          <Chart
+            data={data}
+            series={SERIES}
+            height={210}
+            label="Metres per heartbeat for each ride"
+            xTime
+            yLabel="m / beat"
+            yFormat={(v) => v.toFixed(2)}
+            tooltip={tooltip}
+          />
       )}
-    </Panel>
+    </Card>
   );
 }

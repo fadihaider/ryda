@@ -1,207 +1,904 @@
 @import "tailwindcss";
 
 /* ============================================================================
-   Ryda design tokens
-
-   Every token is declared ONCE using light-dark(). Switching theme changes
-   `color-scheme` only — there is no duplicated light/dark block to drift apart.
-
-   Base is dark. The OS preference selects light; an explicit [data-theme]
-   attribute wins over both, in either direction.
+   Ryda's look, taken over from cycla: a dark, data-dense cockpit with a light
+   theme. Dark is the default; [data-theme="light"] on <html> selects light.
 
    Colour discipline:
-     - Chrome is monochrome + one brand violet. Violet NEVER encodes data.
-     - Colour belongs to data. Channel and ride hues are the only saturated
-       colour in a chart.
-     - Every channel/ride hue below was verified with the dataviz validator
-       against these exact surfaces (see docs/design-tokens.md for results).
+     - Chrome is near-black and grey with one lime accent. The accent marks what
+       is active or selected, and the rider's own track on a map. It is never a
+       chart series.
+     - Everything measured takes a series colour, and the same one everywhere:
+       the --ch-* names below say which.
+     - All grey text steps clear 4.5:1 on the page and on cards, both themes.
    ========================================================================== */
 
 :root {
   color-scheme: dark;
+  --page: #0b0b0b;
+  --surface-1: #141414; /* cards */
+  --surface-2: #1b1b1b; /* inputs, buttons */
+  --surface-3: #242424; /* hover, pressed, pills */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --text-tertiary: #848484;
+  --grid: #2a2a2a;
+  --axis: #474747;
+  --accent: #d7ff4f;
+  --accent-ink: #0b0b0b;
+  --accent-soft: rgba(215, 255, 79, 0.12);
+  --logo: #e11d48;
+
+  /* data series */
+  --s-blue: #338ced;
+  --s-orange: #e76624;
+  --s-aqua: #00a888;
+  --s-yellow: #d28e05;
+  --s-magenta: #e24d8b;
+  --s-green: #0aac23;
+  --s-violet: #9887ef;
+  --s-red: #eb6263;
+  --s-gray: #8a8a8a;
+
+  /* Training zones: one axis of increasing intensity, so one blue ramp that
+     moves away from the surface. The seven power zones use all of it; the five
+     heart-rate zones use 1 to 4 and 6. The API sends these names to the phone,
+     which has its own colours for them, so keep the names. */
+  --zone-1: #1757ac;
+  --zone-2: #2370cd;
+  --zone-3: #338ced;
+  --zone-4: #6aabf1;
+  --zone-5: #90c0f5;
+  --zone-6: #b6d5f8;
+  --zone-7: #e4f0fd;
+
+  --good: #53c556;
+  --warning: #fbb315;
+  --critical: #ec5a5b;
+
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --radius: 10px;
+  --map-ctrl-filter: invert(1) brightness(0.85);
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-  }
-}
-
-/* Must be on :root. Tokens below are declared on :root, and light-dark()
-   inside a custom property resolves against the color-scheme of the element
-   the property is DECLARED on — not where it's used. So a subtree cannot be
-   pinned to a theme by setting color-scheme on it; the theme is document-level. */
 :root[data-theme="light"] {
   color-scheme: light;
+  --page: #f4f4f2;
+  --surface-1: #ffffff;
+  --surface-2: #f7f7f5;
+  --surface-3: #ececea;
+  --border: rgba(11, 11, 11, 0.08);
+  --border-strong: rgba(11, 11, 11, 0.16);
+  --text-primary: #191919;
+  --text-secondary: #595959;
+  --text-tertiary: #6f6f6f;
+  --grid: #ececec;
+  --axis: #c2c2c2;
+  --accent: #3f6212;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(63, 98, 18, 0.1);
+  --s-blue: #257de0;
+  --s-orange: #f47230;
+  --s-aqua: #00b894;
+  --s-yellow: #f2a600;
+  --s-magenta: #ee7fac;
+  --s-green: #008a17;
+  --s-violet: #6a4ce2;
+  --s-red: #ec4647;
+  --s-gray: #7a7a7a;
+  --zone-1: #b6d5f8;
+  --zone-2: #84b9f3;
+  --zone-3: #519ced;
+  --zone-4: #2370cd;
+  --zone-5: #195db2;
+  --zone-6: #0f4a96;
+  --zone-7: #08305f;
+  --good: #006c10;
+  --warning: #9a6700;
+  --critical: #c92a2b;
+  --map-ctrl-filter: none;
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-}
-
+/* What each measurement is drawn in, on every chart, map and legend. */
 :root {
-  /* --- Surfaces: a 4-step ramp, never pure black or pure white ----------- */
-  --surface-page: light-dark(#faf9f7, #0b0c0e);
-  --surface-1: light-dark(#ffffff, #131417); /* cards, chart surface */
-  --surface-2: light-dark(#f4f2ee, #1a1c20); /* raised, inputs */
-  --surface-3: light-dark(#eae7e1, #23262b); /* hover, pressed */
-
-  /* --- Ink --------------------------------------------------------------- */
-  --ink-primary: light-dark(#14161a, #f5f6f7);
-  --ink-secondary: light-dark(#55595f, #a8adb5);
-  --ink-muted: light-dark(#7c8087, #7e848c); /* axis ticks, captions */
-
-  /* --- Lines: all recessive -------------------------------------------- */
-  --line-hairline: light-dark(rgba(20, 22, 26, 0.1), rgba(245, 246, 247, 0.09));
-  --line-grid: light-dark(#eeece7, #202329);
-  --line-axis: light-dark(#d6d2ca, #303439);
-
-  /* --- Brand: chrome only. Never a series. ------------------------------ */
-  --brand: light-dark(#4a3aa7, #9085e9);
-  --brand-contrast: light-dark(#ffffff, #0b0c0e);
-  --focus-ring: light-dark(#4a3aa7, #9085e9);
-
-  /* --- Data channels ----------------------------------------------------
-     Semantic and global: heart rate is this red in every chart, on the map
-     trace, and in every legend. Power↔HR is the pair that co-plots most, so
-     they take the two most-separated hues (blue vs red).
-     Floor-band CVD (ΔE 10.3 dark) is legal here because every channel row
-     ships a direct label + live value — identity is never colour-alone.     */
-  --ch-power: light-dark(#2a78d6, #3987e5);
-  --ch-hr: light-dark(#e34948, #e66767);
-  --ch-cadence: light-dark(#e87ba4, #d55181);
-  --ch-speed: light-dark(#008300, #008300);
-  --ch-temp: light-dark(#eb6834, #d95926);
-  --ch-wbal: light-dark(#eda100, #c98500);
-
-  /* Elevation is context, not identity — it renders as a recessive ghost
-     fill behind the active channel, so it takes chrome, not a hue slot. */
-  --ch-elevation: light-dark(#d8d3c9, #2b2f36);
-  --ch-elevation-line: light-dark(#bdb6a8, #3a3f47);
-
-  /* --- Ride identity (Compare mode) -------------------------------------
-     Compare plots ONE channel across N rides, so these never co-occur with
-     the channel hues above. Assigned in fixed slot order, never cycled;
-     a 7th ride folds into "others" rather than inventing a hue.            */
-  --ride-1: light-dark(#2a78d6, #3987e5);
-  --ride-2: light-dark(#1baf7a, #199e70);
-  --ride-3: light-dark(#eda100, #c98500);
-  --ride-4: light-dark(#008300, #008300);
-  --ride-5: light-dark(#4a3aa7, #9085e9);
-  --ride-6: light-dark(#e34948, #e66767);
-
-  /* --- Training zones ---------------------------------------------------
-     Ordinal, not categorical: zone 1 to zone 7 is one axis of increasing
-     intensity, so these are a ramp and are only ever used in ramp order.
-     Cool-to-hot is the convention every rider already reads, and lightness
-     falls monotonically across the ramp so the ordering survives greyscale
-     and colour-vision deficiency. Every bar carries its zone name and its
-     time regardless, so nothing here is identified by colour alone.        */
-  --zone-1: light-dark(#8296a8, #6b7c8c);
-  --zone-2: light-dark(#4a8fd4, #3f83c6);
-  --zone-3: light-dark(#1baf7a, #199e70);
-  --zone-4: light-dark(#eda100, #c98500);
-  --zone-5: light-dark(#e8752e, #d16624);
-  --zone-6: light-dark(#d03b3b, #c03535);
-  --zone-7: light-dark(#9c2f68, #8c2a5d);
-
-  /* --- Status: fixed, reserved, always paired with icon + label ---------
-     Used for ride power-confidence chips, never for a series.             */
-  --status-good: #0ca30c;
-  --status-warning: #fab219;
-  --status-serious: #ec835a;
-  --status-critical: #d03b3b;
-
-  /* --- Radii ------------------------------------------------------------ */
-  --radius-sm: 0.25rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
-
-  /* --- Elevation --------------------------------------------------------- */
-  --shadow-card: light-dark(
-    0 1px 2px rgba(20, 22, 26, 0.05),
-    0 1px 2px rgba(0, 0, 0, 0.4)
-  );
-  --shadow-pop: light-dark(
-    0 8px 24px -6px rgba(20, 22, 26, 0.14),
-    0 8px 24px -6px rgba(0, 0, 0, 0.6)
-  );
+  --ch-elevation: var(--s-gray);
+  --ch-speed: var(--s-blue);
+  --ch-hr: var(--s-red);
+  --ch-power: var(--s-yellow);
+  --ch-cadence: var(--s-violet);
+  --ch-wbal: var(--s-aqua);
+  --ch-fitness: var(--s-blue);
+  --ch-fatigue: var(--s-orange);
+  --ch-form: var(--s-aqua);
+  --ch-load: var(--s-gray);
 }
 
 @theme inline {
-  --color-page: var(--surface-page);
-  --color-surface-1: var(--surface-1);
-  --color-surface-2: var(--surface-2);
-  --color-surface-3: var(--surface-3);
-
-  --color-ink: var(--ink-primary);
-  --color-ink-secondary: var(--ink-secondary);
-  --color-ink-muted: var(--ink-muted);
-
-  --color-hairline: var(--line-hairline);
-  --color-grid: var(--line-grid);
-  --color-axis: var(--line-axis);
-
-  --color-brand: var(--brand);
-  --color-brand-contrast: var(--brand-contrast);
-
-  --color-ch-power: var(--ch-power);
-  --color-ch-hr: var(--ch-hr);
-  --color-ch-cadence: var(--ch-cadence);
-  --color-ch-speed: var(--ch-speed);
-  --color-ch-temp: var(--ch-temp);
-  --color-ch-wbal: var(--ch-wbal);
-  --color-ch-elevation: var(--ch-elevation);
-
-  --color-ride-1: var(--ride-1);
-  --color-ride-2: var(--ride-2);
-  --color-ride-3: var(--ride-3);
-  --color-ride-4: var(--ride-4);
-  --color-ride-5: var(--ride-5);
-  --color-ride-6: var(--ride-6);
-
-  --color-status-good: var(--status-good);
-  --color-status-warning: var(--status-warning);
-  --color-status-serious: var(--status-serious);
-  --color-status-critical: var(--status-critical);
-
-  --font-sans: var(--font-geist-sans), system-ui, -apple-system, "Segoe UI",
-    sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
-
-  --radius-sm: var(--radius-sm);
-  --radius-md: var(--radius-md);
-  --radius-lg: var(--radius-lg);
-  --radius-xl: var(--radius-xl);
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
 }
 
-/* ============================================================================
-   Base
-   ========================================================================== */
-
-body {
-  background: var(--surface-page);
-  color: var(--ink-primary);
-  font-family: var(--font-sans);
-  /* Data screens live or die on aligned numerals. */
-  font-variant-numeric: tabular-nums;
+@layer base {
+  body {
+    background: var(--page);
+    color: var(--text-primary);
+    font: 13px/1.45 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  button,
+  select,
+  label:has(input[type="checkbox"]) {
+    cursor: pointer;
+  }
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-radius: 7px;
+  }
+  ::placeholder {
+    color: var(--text-tertiary);
+  }
+  input[type="checkbox"] {
+    accent-color: var(--accent);
+  }
+  input[type="text"],
+  input[type="number"],
+  input[type="search"],
+  input[type="email"],
+  input[type="password"],
+  select {
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    padding: 5px 9px;
+    min-width: 0;
+  }
+  input:focus,
+  select:focus {
+    border-color: var(--accent);
+  }
 }
 
-/* Large standalone figures (hero numbers, stat tiles) read better with
-   proportional figures; only columns need to align vertically. */
-.figure-hero {
-  font-variant-numeric: proportional-nums;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  line-height: 1;
+@layer components {
+  .num,
+  .mono {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+
+  /* ---------- shell ---------- */
+  .shell {
+    display: grid;
+    grid-template-columns: 208px 1fr;
+    min-height: 100dvh;
+  }
+  .side {
+    border-right: 1px solid var(--border);
+    background: var(--surface-1);
+    display: flex;
+    flex-direction: column;
+    padding: 14px 10px;
+    gap: 2px;
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+  }
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 4px 8px 16px;
+    font-weight: 650;
+    font-size: 16px;
+    letter-spacing: -0.02em;
+  }
+  .logo svg {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+  }
+  .nav a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    color: var(--text-secondary);
+    font-weight: 500;
+  }
+  .nav a:hover {
+    background: var(--surface-3);
+    color: var(--text-primary);
+  }
+  .nav a.active {
+    background: var(--accent-soft);
+    color: var(--text-primary);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .nav svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    opacity: 0.85;
+  }
+  .side-foot {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .main {
+    min-width: 0;
+    padding: 18px 22px 60px;
+    max-width: 1480px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+    min-height: 32px;
+  }
+  .topbar h1 {
+    font-size: 19px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar .sub {
+    color: var(--text-secondary);
+  }
+  .spacer {
+    flex: 1;
+  }
+
+  /* ---------- primitives ---------- */
+  .card {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px;
+    min-width: 0;
+  }
+  .card h2,
+  .card-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-secondary);
+    font-weight: 600;
+    margin: 0 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .card h2 select {
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .card h2 .hint {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 400;
+    color: var(--text-tertiary);
+  }
+  .grid {
+    display: grid;
+    gap: 12px;
+  }
+  .g2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .g3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .g-main {
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    border-radius: 7px;
+    padding: 5px 11px;
+    cursor: pointer;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .btn:hover {
+    background: var(--surface-3);
+  }
+  .btn.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .btn.primary:hover {
+    filter: brightness(1.08);
+  }
+  .btn.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
+  }
+  .btn.ghost:hover {
+    color: var(--text-primary);
+    background: var(--surface-3);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .seg {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 2px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    padding: 3px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-weight: 500;
+    /* It often sits in a card's title, which is in spaced capitals. */
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .seg button.on {
+    background: var(--surface-3);
+    color: var(--text-primary);
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 99px;
+    background: var(--surface-3);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .pill.accent {
+    background: var(--accent-soft);
+    color: var(--text-primary);
+  }
+  .pill.warn {
+    color: var(--warning);
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+    flex: none;
+  }
+  .muted {
+    color: var(--text-secondary);
+  }
+  .faint {
+    color: var(--text-tertiary);
+  }
+  .small {
+    font-size: 11.5px;
+  }
+  .notice {
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--warning);
+    background: var(--surface-1);
+    border-radius: 8px;
+    padding: 9px 12px;
+    margin-bottom: 12px;
+  }
+  .notice.error {
+    border-left-color: var(--critical);
+  }
+
+  /* ---------- stat tiles ---------- */
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+    gap: 0;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .tile {
+    background: var(--surface-1);
+    box-shadow: 1px 0 0 var(--border), 0 1px 0 var(--border);
+    padding: 10px 12px;
+    min-width: 0;
+  }
+  .tile .k {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tile .v {
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 550;
+    letter-spacing: -0.03em;
+    margin-top: 2px;
+    white-space: nowrap;
+  }
+  .tile .v .u {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    margin-left: 3px;
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+  .tile .s {
+    font-size: 11px;
+    color: var(--text-tertiary);
+    margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ---------- tables ---------- */
+  .table-wrap {
+    overflow: auto;
+  }
+  table.data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  table.data th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--text-secondary);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-strong);
+    white-space: nowrap;
+    position: sticky;
+    top: 0;
+    background: var(--surface-1);
+    user-select: none;
+  }
+  table.data th.sortable button {
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    cursor: pointer;
+  }
+  table.data th.sortable:hover {
+    color: var(--text-primary);
+  }
+  table.data td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  table.data td.num,
+  table.data th.num {
+    text-align: right;
+  }
+  table.data tr.click {
+    cursor: pointer;
+  }
+  table.data tr.click:hover td {
+    background: var(--surface-2);
+  }
+  table.data tr.sel td {
+    background: var(--accent-soft);
+  }
+  table.data td.name {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+  }
+
+  .chart-host {
+    position: relative;
+    width: 100%;
+  }
+  .tip {
+    position: absolute;
+    pointer-events: none;
+    background: var(--surface-3);
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    padding: 6px 9px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    z-index: 5;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  }
+  .tip .t-h {
+    color: var(--text-secondary);
+    margin-bottom: 3px;
+  }
+  .tip .t-r {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tip .t-r b {
+    font-family: var(--mono);
+    font-weight: 550;
+    margin-left: auto;
+    padding-left: 12px;
+  }
+  .legend {
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend i {
+    width: 12px;
+    border-top: 2px solid currentColor;
+  }
+  .legend i.dashed {
+    width: 16px;
+    height: 2px;
+    border: 0;
+    background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 6px);
+  }
+  .legend i.dot {
+    width: 7px;
+    height: 7px;
+    border: 0;
+    background: currentColor;
+  }
+  .stream-label {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    padding: 0 0 0 2px;
+  }
+  .stream-label b {
+    font-family: var(--mono);
+    color: var(--text-primary);
+    font-weight: 550;
+    font-size: 12.5px;
+    min-width: 46px;
+  }
+
+  /* ---------- zone bar ---------- */
+  .zonebar {
+    display: flex;
+    height: 10px;
+    gap: 2px;
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .zonebar div {
+    height: 100%;
+  }
+  .zrow {
+    display: grid;
+    grid-template-columns: 150px 1fr 56px 40px;
+    gap: 8px;
+    align-items: center;
+    font-size: 12px;
+    padding: 3px 0;
+  }
+  .zrow .bar {
+    height: 8px;
+    border-radius: 0 4px 4px 0;
+    min-width: 1px;
+  }
+
+  /* ---------- connect ---------- */
+  .hero {
+    max-width: 560px;
+    margin: 10vh auto 0;
+    text-align: left;
+  }
+  .hero h1 {
+    font-size: 34px;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    margin: 18px 0 8px;
+    line-height: 1.1;
+  }
+  .hero p {
+    margin: 14px 0;
+    color: var(--text-secondary);
+    font-size: 14.5px;
+  }
+  .hero ul {
+    margin: 13px 0;
+    list-style: disc;
+    color: var(--text-secondary);
+    padding-left: 18px;
+    line-height: 1.8;
+  }
+  /* Where a file can be dropped. */
+  .drop {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 20px;
+    background: var(--surface-1);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius);
+    color: var(--text-secondary);
+  }
+  .drop[data-over] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .drop > span {
+    flex: 1 1 260px;
+  }
+  .progress {
+    height: 4px;
+    background: var(--surface-3);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .progress div {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.4s;
+  }
+  .range-panel {
+    border: 1px solid var(--accent);
+    background: var(--accent-soft);
+  }
+  .empty {
+    padding: 28px;
+    text-align: center;
+    color: var(--text-secondary);
+  }
+  .kv {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 14px;
+    font-size: 12.5px;
+  }
+  .kv dt {
+    color: var(--text-secondary);
+  }
+  .kv dd {
+    margin: 0;
+    font-family: var(--mono);
+    text-align: right;
+  }
+  .field {
+    display: grid;
+    grid-template-columns: 180px 1fr;
+    gap: 12px;
+    align-items: center;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .field:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  .field label {
+    font-weight: 500;
+  }
+  .field .help {
+    grid-column: 2;
+    color: var(--text-tertiary);
+    font-size: 11.5px;
+    margin-top: -6px;
+  }
+
+  /* a button that reads as an inline link, and a link inside running text */
+  .link {
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .prose {
+    max-width: 68ch;
+    color: var(--text-secondary);
+    line-height: 1.6;
+  }
+  /* a card whose table runs to its edges */
+  .card.flush {
+    padding: 0;
+    overflow: hidden;
+  }
+  .card > .note {
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--text-tertiary);
+  }
+
+  @media (max-width: 1100px) {
+    .g-main,
+    .g3 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 760px) {
+    .shell {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+    }
+    .side {
+      position: static;
+      height: auto;
+      flex-direction: row;
+      flex-wrap: wrap;
+      padding: 8px;
+      border-right: 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .logo {
+      padding: 4px 6px 4px 8px;
+    }
+    .nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1px;
+    }
+    .nav a {
+      padding: 9px 8px;
+    }
+    .nav a span {
+      display: none;
+    }
+    .side-foot {
+      display: none;
+    }
+    .main {
+      padding: 12px 16px 40px;
+    }
+    .topbar {
+      flex-wrap: wrap;
+    }
+    .topbar h1 {
+      white-space: normal;
+    }
+    .card h2 {
+      flex-wrap: wrap;
+    }
+    .g2 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .zrow {
+      grid-template-columns: 146px 1fr 52px 34px;
+    }
+    .field {
+      grid-template-columns: 1fr;
+      gap: 6px;
+    }
+    .field .help {
+      grid-column: 1;
+      margin-top: 0;
+    }
+    /* iOS zooms the page into any field smaller than this */
+    input[type="text"],
+    input[type="number"],
+    input[type="search"],
+    input[type="email"],
+    input[type="password"],
+    select {
+      padding-block: 2px;
+      font-size: 16px;
+    }
+  }
 }
 
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
+/* ---------- libraries ----------
+   Outside the layers: uPlot's and MapLibre's own stylesheets are unlayered and
+   would win over anything inside one. */
+.uplot,
+.uplot * {
+  font-family: var(--sans);
 }
+.uplot .u-select {
+  background: var(--accent-soft);
+  border-left: 1px solid var(--accent);
+  border-right: 1px solid var(--accent);
+}
+.u-hz .u-cursor-x {
+  border-right: 1px solid var(--text-secondary);
+}
+.map {
+  width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.map .maplibregl-canvas {
+  outline: none;
+}
+.map .maplibregl-ctrl.maplibregl-ctrl-attrib,
+.map .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+  background: color-mix(in srgb, var(--surface-1) 85%, transparent);
+  color: var(--text-tertiary);
+  font: 10px/1.4 var(--sans);
+}
+.map .maplibregl-ctrl-attrib a {
+  color: inherit;
+}
+.map .maplibregl-ctrl-attrib-button {
+  filter: var(--map-ctrl-filter, none);
+}
+.map .maplibregl-ctrl-group {
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+}
+.map .maplibregl-ctrl-group button + button {
+  border-top: 1px solid var(--border);
+}
+.map .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+  filter: var(--map-ctrl-filter, none);
+}
+.map-cursor {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 2px solid var(--page);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  pointer-events: none;
+}
+.map-tip .maplibregl-popup-content {
+  background: var(--surface-1);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: 12px/1.3 var(--sans);
+  box-shadow: none;
+}
+.map-tip .maplibregl-popup-tip {
+  display: none;
+}
+
 
 /* Motion only where it conveys state. */
 @media (prefers-reduced-motion: reduce) {

@@ -1,78 +1,74 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { Map as MlMap, NavigationControl, type GeoJSONSource } from "maplibre-gl";
+import { useEffect, useRef, useState } from "react";
+import type { GeoJSONSource, Map as MlMap } from "maplibre-gl";
 import type { LatLng } from "@/lib/analysis/track";
-import { boundsOf, mapStyle } from "./base";
+import { cssVar, useTheme } from "@/lib/theme";
+import { boundsOf, createMap, MAP_UNAVAILABLE } from "./base";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 export interface MapLine {
   id: string;
   points: LatLng[];
-  /** CSS custom property, e.g. "--ch-wbal". */
-  color: string;
-  /** Pixels. Default 2. */
-  width?: number;
   /** 0 to 1. Default 1. */
   opacity?: number;
   /** Draw it, but leave it out of the opening view. */
   outlying?: boolean;
 }
 
+export interface LinesMapProps {
+  lines: MapLine[];
+  /** What the map shows, for screen readers. */
+  label: string;
+  /** Pixels. Default 3, a route you are meant to look at. "heat" suits hundreds. */
+  weight?: number | "heat";
+}
+
 /**
- * Many lines on one map, fitted to view.
+ * Many tracks on one map in the accent colour, fitted to view. Faint ones stack
+ * up where they overlap.
  *
- * The map is made once. A new `lines` replaces the drawn lines and refits only
- * when they cover somewhere else. Keep `lines` stable between renders.
+ * The map is made once per theme. A new `lines` replaces the drawn lines and
+ * refits only when they cover somewhere else. Keep `lines` stable between
+ * renders. Fills its parent, which should carry the `map` class.
  */
-export function LinesMap({ lines, label }: { lines: MapLine[]; label: string }) {
+export function LinesMap({ lines, label, weight = 3 }: LinesMapProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const linesRef = useRef(lines);
   const drawRef = useRef<() => void>(() => {});
+  const [failed, setFailed] = useState(false);
+  const theme = useTheme();
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const map = new MlMap({
-      container: host,
-      style: mapStyle(),
-      attributionControl: { compact: true },
-    });
-    map.addControl(new NavigationControl({ showCompass: false }), "top-right");
-    map.scrollZoom.setWheelZoomRate(1 / 300);
+    const opening = view(linesRef.current);
+    const map: MlMap | null = createMap(host, theme, opening, 24);
+    if (!map) {
+      setFailed(true);
+      return;
+    }
 
-    let fitted = "";
+    let fitted = JSON.stringify(opening);
     drawRef.current = () => {
       const source = map.getSource<GeoJSONSource>("lines");
       if (!source) return;
-      const style = getComputedStyle(host);
-      const drawn = linesRef.current.map((l) => ({
-        line: l,
-        coordinates: l.points.map(([lat, lng]) => [lng, lat] as [number, number]),
-      }));
       source.setData({
         type: "FeatureCollection",
-        features: drawn.map(({ line, coordinates }) => ({
+        features: linesRef.current.map((line) => ({
           type: "Feature",
-          properties: {
-            color: style.getPropertyValue(line.color).trim(),
-            width: line.width ?? 2,
-            opacity: line.opacity ?? 1,
-          },
-          geometry: { type: "LineString", coordinates },
+          properties: { opacity: line.opacity ?? 1 },
+          geometry: { type: "LineString", coordinates: toLngLat(line.points) },
         })),
       });
-      if (drawn.length === 0) return;
-      const bounds = boundsOf(
-        drawn.filter((d) => !d.line.outlying).flatMap((d) => d.coordinates),
-      );
+      const bounds = view(linesRef.current);
       const key = JSON.stringify(bounds);
-      if (key === fitted) return;
-      map.fitBounds(bounds, { padding: 32, duration: fitted ? 400 : 0 });
+      if (!bounds || key === fitted) return;
+      map.fitBounds(bounds, { padding: 24, duration: 400 });
       fitted = key;
     };
 
-    map.on("load", () => {
+    map.once("style.load", () => {
       map.addSource("lines", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       map.addLayer({
         id: "lines",
@@ -80,9 +76,12 @@ export function LinesMap({ lines, label }: { lines: MapLine[]; label: string }) 
         source: "lines",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": ["get", "color"],
-          "line-width": ["get", "width"],
+          "line-color": cssVar("--accent"),
           "line-opacity": ["get", "opacity"],
+          "line-width":
+            weight === "heat"
+              ? ["interpolate", ["linear"], ["zoom"], 8, 1.2, 14, 2.4, 18, 4]
+              : weight,
         },
       });
       drawRef.current();
@@ -92,12 +91,20 @@ export function LinesMap({ lines, label }: { lines: MapLine[]; label: string }) 
       drawRef.current = () => {};
       map.remove();
     };
-  }, []);
+  }, [theme, weight]);
 
   useEffect(() => {
     linesRef.current = lines;
     drawRef.current();
   }, [lines]);
 
+  if (failed) return <div className="empty">{MAP_UNAVAILABLE}</div>;
   return <div ref={hostRef} role="group" aria-label={label} className="h-full w-full" />;
+}
+
+const toLngLat = (points: LatLng[]) => points.map(([lat, lng]) => [lng, lat] as [number, number]);
+
+function view(lines: MapLine[]) {
+  const coords = lines.filter((l) => !l.outlying).flatMap((l) => toLngLat(l.points));
+  return coords.length > 0 ? boundsOf(coords) : undefined;
 }

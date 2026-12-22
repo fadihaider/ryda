@@ -1,69 +1,69 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo } from "react";
-import { Page, PageHeader, Panel, UpdatingNote } from "@/components/ui";
+import { Card, Empty, Page, PageHeader, UpdatingNote } from "@/components/ui";
 import { clock, day, km } from "@/lib/format";
 import { useLibrary } from "@/lib/store/library";
-import { fastest, findRoutes } from "./groups";
+import { average, fastest, findRoutes } from "./groups";
 import { RouteShape } from "./route-shape";
 
 export function RoutesView() {
+  const router = useRouter();
   const { rides, updating } = useLibrary();
   const routes = useMemo(() => (rides ? findRoutes(rides) : []), [rides]);
 
   return (
     <Page>
-      <PageHeader title="Routes">
-        Rides over the same course, found from the shape of their tracks. Direction counts.
-      </PageHeader>
+      <PageHeader title="Routes" sub="Rides on the same course, found from the shape of their tracks (direction matters)" />
       <UpdatingNote updating={updating} />
       {rides === null ? (
-        <p className="text-[13px] text-ink-muted">Loading your rides…</p>
+        <Empty>Loading your rides…</Empty>
       ) : routes.length === 0 ? (
-        <p className="max-w-prose text-[13px] leading-relaxed text-ink-secondary">
+        <Empty>
           {rides.length === 0
-            ? "No rides saved yet. Import some from the library."
-            : "No route has been ridden twice yet. A route is two or more rides over the same course."}
-        </p>
+            ? "No rides saved yet. Import some on the Import page."
+            : "No repeated routes yet. A route is two or more rides over the same course."}
+        </Empty>
       ) : (
-        <Panel title={`${routes.length} route${routes.length === 1 ? "" : "s"}`}>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] border-collapse text-[13px]">
+        <Card flush>
+          <div className="table-wrap">
+            <table className="data">
               <thead>
-                <tr className="bg-surface-2 text-left text-[11px] uppercase tracking-wide text-ink-muted">
-                  <th className="w-[60px] px-4 py-2 font-medium">
+                <tr>
+                  <th style={{ width: 56 }}>
                     <span className="sr-only">Shape</span>
                   </th>
-                  <th className="px-3 py-2 font-medium">Route</th>
-                  <th className="px-3 py-2 text-right font-medium">Distance</th>
-                  <th className="px-3 py-2 text-right font-medium">Ridden</th>
-                  <th className="px-3 py-2 text-right font-medium">Best moving time</th>
-                  <th className="px-4 py-2 text-right font-medium">Last ridden</th>
+                  <th>Route</th>
+                  <th className="num">Rides</th>
+                  <th className="num">Distance</th>
+                  <th className="num">Elevation</th>
+                  <th className="num">Best time</th>
+                  <th className="num">Last ridden</th>
                 </tr>
               </thead>
               <tbody>
                 {routes.map((route) => {
-                  const distance =
-                    route.rides.reduce((sum, r) => sum + r.distanceMeters, 0) / route.rides.length;
                   return (
-                    <tr key={route.id} className="border-t border-hairline">
-                      <td className="px-4 py-2">
+                    <tr
+                      key={route.id}
+                      className="click"
+                      onClick={() => router.push(`/routes/${route.id}`)}
+                    >
+                      <td>
                         <RouteShape track={route.rides[0].details!.track!} />
                       </td>
-                      <td className="px-3 py-2.5">
-                        <Link href={`/routes/${route.id}`} className="text-ink hover:underline">
-                          {route.name}
-                        </Link>
+                      <td className="name">
+                        <Link href={`/routes/${route.id}`} onClick={(e) => e.stopPropagation()}>{route.name}</Link>
                       </td>
-                      <td className="px-3 py-2.5 text-right text-ink-secondary">{km(distance)} km</td>
-                      <td className="px-3 py-2.5 text-right text-ink-secondary">
-                        {route.rides.length} times
+                      <td className="num">{route.rides.length}</td>
+                      <td className="num">{km(average(route, "distanceMeters"))} km</td>
+                      <td className="num">
+                        {Math.round(average(route, "elevationGainMeters")).toLocaleString("en-GB")} m
                       </td>
-                      <td className="px-3 py-2.5 text-right text-ink">
-                        {clock(fastest(route).movingSeconds)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right text-ink-secondary">
+                      <td className="num">{clock(fastest(route).movingSeconds)}</td>
+                      <td className="num muted">
                         {day(route.rides[route.rides.length - 1].localDate)}
                       </td>
                     </tr>
@@ -72,7 +72,7 @@ export function RoutesView() {
               </tbody>
             </table>
           </div>
-        </Panel>
+        </Card>
       )}
     </Page>
   );

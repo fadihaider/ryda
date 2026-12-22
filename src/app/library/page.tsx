@@ -1,7 +1,7 @@
 import { LibraryView } from "@/components/library/library-view";
 
-export const metadata = { title: "Library · Ryda" };
+export const metadata = { title: "Rides · Ryda" };
 
-export default function LibraryPage() {
+export default function RidesPage() {
   return <LibraryView />;
 }

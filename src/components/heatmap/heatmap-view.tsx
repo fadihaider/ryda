@@ -3,13 +3,23 @@
 import { useMemo, useState } from "react";
 import { LinesMapLoader } from "@/components/map/lines-map-loader";
 import type { MapLine } from "@/components/map/lines-map";
-import { Page, PageHeader, Segmented, Stat, Stats, UpdatingNote } from "@/components/ui";
+import { Empty, Page, PageHeader, Segmented, UpdatingNote } from "@/components/ui";
 import { decodePolyline, metresBetween, type LatLng } from "@/lib/analysis/track";
 import { km } from "@/lib/format";
 import { useLibrary } from "@/lib/store/library";
 import type { RideSummary } from "@/lib/store/rides";
 
 const inYear = (r: RideSummary, year: string) => year === "all" || r.localDate.startsWith(year);
+
+const PERIODS = [
+  { value: "90", label: "90d" },
+  { value: "365", label: "1y" },
+  { value: "all", label: "All" },
+] as const;
+type Period = (typeof PERIODS)[number]["value"];
+
+const inPeriod = (r: RideSummary, period: Period) =>
+  period === "all" || Date.now() - Date.parse(r.startedAt) <= Number(period) * 86_400_000;
 
 /** Rides starting further apart than this do not fit one useful view. */
 const AREA_METRES = 60_000;
@@ -24,71 +34,69 @@ function inMainArea(tracks: LatLng[][]): boolean[] {
 export function HeatmapView() {
   const { rides, updating } = useLibrary();
   const [year, setYear] = useState("all");
+  const [period, setPeriod] = useState<Period>("all");
 
   const tracked = useMemo(() => (rides ?? []).filter((r) => r.details?.track), [rides]);
   const years = useMemo(
     () => [...new Set(tracked.map((r) => r.localDate.slice(0, 4)))].sort(),
     [tracked],
   );
-  const shown = useMemo(() => tracked.filter((r) => inYear(r, year)), [tracked, year]);
+  const shown = useMemo(
+    () => tracked.filter((r) => inYear(r, year) && inPeriod(r, period)),
+    [tracked, year, period],
+  );
   const lines = useMemo<MapLine[]>(() => {
     const tracks = shown.map((r) => decodePolyline(r.details!.track!));
     const main = inMainArea(tracks);
     return shown.map((r, i) => ({
       id: r.id,
       points: tracks[i],
-      color: "--ch-wbal",
-      // Fewer rides need more weight each, or the map looks empty.
-      opacity: Math.min(0.5, Math.max(0.12, 6 / shown.length)),
+      // Many faint strokes stack up where you ride most.
+      opacity: Math.max(0.12, Math.min(0.5, 25 / shown.length)),
       outlying: !main[i],
     }));
   }, [shown]);
   const elsewhere = lines.filter((l) => l.outlying).length;
-  const noGps = (rides ?? []).filter((r) => r.details && !r.details.track && inYear(r, year)).length;
+  const noGps = (rides ?? []).filter((r) => r.details && !r.details.track).length;
+  const distance = shown.reduce((sum, r) => sum + r.distanceMeters, 0);
 
   return (
     <Page>
-      <PageHeader
-        title="Heatmap"
-        aside={
-          years.length > 1 ? (
-            <Segmented
-              label="Year"
-              value={year}
-              onChange={setYear}
-              options={[{ value: "all", label: "All" }, ...years.map((y) => ({ value: y, label: y }))]}
-            />
-          ) : undefined
-        }
-      >
-        Every track on one map. Roads you ride often show brighter.
+      <PageHeader title="Heatmap" sub={tracked.length ? `${shown.length} outdoor rides · ${km(distance, 0)} km` : undefined}>
+        {years.length > 1 ? (
+          <select aria-label="Year" value={year} onChange={(e) => setYear(e.target.value)}>
+            <option value="all">All years</option>
+            {years.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        {tracked.length ? <Segmented label="Period" value={period} onChange={setPeriod} options={PERIODS} /> : null}
       </PageHeader>
       <UpdatingNote updating={updating} />
       {rides === null ? (
-        <p className="text-[13px] text-ink-muted">Loading your rides…</p>
+        <Empty>Loading rides…</Empty>
       ) : tracked.length === 0 ? (
-        <p className="max-w-prose text-[13px] leading-relaxed text-ink-secondary">
+        <Empty>
           {rides.length === 0
-            ? "No rides saved yet. Import some from the library."
+            ? "No rides yet. Add some on the Import page."
             : "None of your rides has a GPS track, so there is nothing to draw."}
-        </p>
+        </Empty>
+      ) : shown.length === 0 ? (
+        <Empty>No GPS rides in this period</Empty>
       ) : (
         <>
-          <Stats className="grid-cols-2">
-            <Stat label="Rides" value={shown.length} hint={noGps > 0 ? `${noGps} without GPS, not drawn` : undefined} />
-            <Stat
-              label="Distance"
-              value={km(shown.reduce((sum, r) => sum + r.distanceMeters, 0), 0)}
-              unit="km"
-            />
-          </Stats>
-          <div className="mt-5 h-[60vh] min-h-[360px] overflow-hidden rounded-xl border border-hairline">
-            <LinesMapLoader lines={lines} label="Map of every ride track" />
+          <div className="map" style={{ height: "max(420px, calc(100dvh - 150px))" }}>
+            <LinesMapLoader lines={lines} label="Map of every ride track" weight="heat" />
           </div>
-          {elsewhere > 0 ? (
-            <p className="mt-3 text-[12px] text-ink-muted">
-              Opens where you ride most. {elsewhere} ride{elsewhere === 1 ? " is" : "s are"} somewhere
-              else; zoom out to find {elsewhere === 1 ? "it" : "them"}.
+          {elsewhere > 0 || noGps > 0 ? (
+            <p className="muted small" style={{ margin: 0 }}>
+              {noGps > 0 ? `${noGps} ride${noGps === 1 ? "" : "s"} without GPS not drawn. ` : ""}
+              {elsewhere > 0
+                ? `Opens where you ride most. ${elsewhere} ride${elsewhere === 1 ? " is" : "s are"} somewhere else; zoom out to find ${elsewhere === 1 ? "it" : "them"}.`
+                : ""}
             </p>
           ) : null}
         </>
