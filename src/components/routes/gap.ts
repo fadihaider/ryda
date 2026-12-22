@@ -41,12 +41,17 @@ function clockAt(distance: ArrayLike<number>, clock: Float64Array, metres: numbe
 
 /** How far ahead or behind one ride was of another, over distance. Null without a distance to compare. */
 export function timeGap(a: GapSamples, b: GapSamples): TimeGap | null {
-  const total = Math.min(a.distance[a.distance.length - 1], b.distance[b.distance.length - 1]);
+  const length = (s: GapSamples) => s.distance[s.distance.length - 1] - s.distance[0];
+  const total = Math.min(length(a), length(b));
   if (!(total > 0)) return null;
   const [clockA, clockB] = [movingClock(a), movingClock(b)];
   const metres = Array.from({ length: POINTS + 1 }, (_, k) => (total * k) / POINTS);
   return {
     metres,
-    seconds: metres.map((m) => clockAt(a.distance, clockA, m) - clockAt(b.distance, clockB, m)),
+    seconds: metres.map(
+      (m) =>
+        clockAt(a.distance, clockA, a.distance[0] + m) -
+        clockAt(b.distance, clockB, b.distance[0] + m),
+    ),
   };
 }

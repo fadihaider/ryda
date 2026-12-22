@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
+import { filterHeartRate } from "@/lib/analysis/heart";
 import { analyseRide, type RideAnalysis } from "@/lib/analysis/analyse";
 import { energyFor } from "@/lib/analysis/metrics";
 import {
@@ -77,7 +78,12 @@ export async function GET(request: Request, context: RouteContext<"/api/rides/[i
 
     const movingWatts = movingOnly(watts, streams.distance, streams.time, streams.paused);
     const movingHr = streams.heartrate
-      ? movingOnly(streams.heartrate, streams.distance, streams.time, streams.paused)
+      ? movingOnly(
+          filterHeartRate(streams.heartrate, streams.paused),
+          streams.distance,
+          streams.time,
+          streams.paused,
+        )
       : null;
 
     analysis = {

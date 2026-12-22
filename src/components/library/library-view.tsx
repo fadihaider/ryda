@@ -8,7 +8,7 @@ import { libraryChanged, useLibrary } from "@/lib/store/library";
 import { clearAll, deleteRide } from "@/lib/store/rides";
 import { DEFAULT_SETTINGS, loadSettings } from "@/lib/rider-settings";
 import { energyFor } from "@/lib/analysis/metrics";
-import { pushQuietly } from "@/lib/sync/client";
+import { syncQuietly } from "@/lib/sync/client";
 
 export function LibraryView() {
   const { rides, updating } = useLibrary();
@@ -33,7 +33,7 @@ export function LibraryView() {
       libraryChanged();
       // Carry the new rides up straight away, so "imported" and "on my phone"
       // are the same event rather than two the rider has to connect.
-      void pushQuietly(settings);
+      void syncQuietly();
     },
     [],
   );

@@ -1,6 +1,5 @@
 import { db, schema } from "@/db";
 import { recomputeRides, type RecomputeResult } from "@/lib/analysis/recompute";
-import { loadRiderSettings } from "@/lib/rides/server-store";
 import { runDaily } from "@/lib/strava/sync";
 
 export const maxDuration = 300;
@@ -21,9 +20,7 @@ export async function GET(request: Request) {
   const recomputed: Record<string, RecomputeResult> = {};
   const riders = await db.selectDistinct({ userId: schema.rides.userId }).from(schema.rides);
   for (const { userId } of riders) {
-    recomputed[userId] = await recomputeRides(userId, await loadRiderSettings(userId), {
-      deadline,
-    });
+    recomputed[userId] = await recomputeRides(userId, deadline);
   }
   return Response.json({ results, recomputed });
 }

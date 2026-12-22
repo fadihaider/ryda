@@ -16,6 +16,7 @@ import {
 import { wPrimeBalance } from "@/lib/analysis/w-prime";
 import { movingAverage } from "@/lib/analysis/signal";
 import { ZONE_SMOOTH_HALF_WINDOW } from "@/lib/analysis/zones";
+import { onLibraryChange } from "@/lib/store/library";
 import { RiderSettingsPanel } from "./rider-settings-panel";
 import { RideMapLoader } from "./map-loader";
 import { StreamChart } from "./stream-chart";
@@ -85,7 +86,12 @@ export function RideView({
   // Server render must match the client's first paint, so start from defaults
   // and adopt the stored settings after mount.
   const [settings, setSettings] = useState<RiderSettings>(DEFAULT_SETTINGS);
-  useEffect(() => setSettings(loadSettings()), []);
+  useEffect(() => {
+    const read = () => setSettings(loadSettings());
+    read();
+    // A sync can bring settings changed on another device.
+    return onLibraryChange(read);
+  }, []);
 
   const profile = useMemo(() => toProfile(settings), [settings]);
   const ftp = profile.ftp ?? DEFAULT_SETTINGS.ftp;

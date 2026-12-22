@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { pushQuietly } from "@/lib/sync/client";
-import { reconcileSettings } from "@/lib/sync/settings";
+import { syncQuietly } from "@/lib/sync/client";
 import type { StravaProgress } from "@/lib/strava/sync";
 
 interface Status {
@@ -76,7 +75,7 @@ export function StravaPanel() {
         before = now;
       }
       // Bring what arrived into this browser, the same way an import would.
-      await pushQuietly(await reconcileSettings());
+      await syncQuietly();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Strava sync failed");
     } finally {

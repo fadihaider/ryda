@@ -3,8 +3,13 @@
 import { useEffect, useState } from "react";
 import { libraryChanged } from "@/lib/store/library";
 import { listRides } from "@/lib/store/rides";
-import { fetchRemoteRides, sync, type SyncProgress, type SyncResult } from "@/lib/sync/client";
-import { reconcileSettings } from "@/lib/sync/settings";
+import {
+  fetchRemoteRides,
+  OtherAccountError,
+  sync,
+  type SyncProgress,
+  type SyncResult,
+} from "@/lib/sync/client";
 
 export function SyncPanel() {
   const [local, setLocal] = useState<number | null>(null);
@@ -19,7 +24,7 @@ export function SyncPanel() {
     try {
       const [l, r] = await Promise.all([listRides(), fetchRemoteRides()]);
       setLocal(l.length);
-      setRemote(r.length);
+      setRemote(r.rides.length);
     } catch (e) {
       setError(e instanceof Error ? e.message : "could not reach the server");
     }
@@ -33,11 +38,15 @@ export function SyncPanel() {
     setError(null);
     setResult(null);
     try {
-      // Reconcile the rider's numbers before any ride moves. Rides pulled down
-      // are re-analysed with these, so doing it the other way round would
-      // analyse a season against a 75 kg stranger and then correct it.
-      const settings = await reconcileSettings();
-      const outcome = await sync(settings, setProgress);
+      const outcome = await sync({ onProgress: setProgress }).catch((e) => {
+        const adopt =
+          e instanceof OtherAccountError &&
+          confirm(
+            "The rides in this browser were synced with another account. Copy them into this one?",
+          );
+        if (!adopt) throw e;
+        return sync({ onProgress: setProgress, adopt });
+      });
       setResult(outcome);
       libraryChanged();
       await refresh();
@@ -118,7 +127,7 @@ export function SyncPanel() {
 
       {result ? (
         <p className="mt-3 text-[12px] text-ink-secondary">
-          Uploaded {result.pushed}, updated {result.updated}, downloaded {result.pulled}
+          Uploaded {result.pushed}, downloaded {result.pulled}
           {result.removed > 0 ? `, removed ${result.removed} Strava copies` : ""}.
           {result.failed.length > 0 ? (
             <span style={{ color: "var(--status-warning)" }}>

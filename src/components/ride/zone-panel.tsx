@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { filterHeartRate } from "@/lib/analysis/heart";
 import {
   HEART_RATE_ZONES,
   POWER_ZONES,
@@ -48,7 +49,7 @@ export function ZonePanel({
   const heart = useMemo(() => {
     if (!heartrate || lthr <= 0) return null;
     return zoneBreakdown(
-      movingOnly(heartrate, distance, time, paused),
+      movingOnly(filterHeartRate(heartrate, paused), distance, time, paused),
       lthr,
       HEART_RATE_ZONES,
       "bpm",

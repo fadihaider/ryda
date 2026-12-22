@@ -74,7 +74,7 @@ export function PeakHeartRate({ rides, since }: { rides: RideSummary[]; since: s
   return (
     <Panel
       title="Peak heart rate by duration"
-      note="Highest average heart rate held for each duration, in beats per minute, while moving. Measured, not modelled."
+      note="Highest average heart rate held for each duration, in beats per minute, stops included. Measured, not modelled."
     >
       {rows.length === 0 ? (
         <p className="px-4 py-6 text-[13px] text-ink-muted">No rides with heart rate yet.</p>

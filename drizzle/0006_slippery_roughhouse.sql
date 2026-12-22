@@ -22,6 +22,7 @@ ALTER TABLE "rider_settings" ADD COLUMN "sex" text DEFAULT 'M' NOT NULL;--> stat
 ALTER TABLE "rides" ADD COLUMN "load_source" text DEFAULT 'power' NOT NULL;--> statement-breakpoint
 ALTER TABLE "rides" ADD COLUMN "analysis_key" text;--> statement-breakpoint
 ALTER TABLE "strava_activities" ADD COLUMN "average_watts" real;--> statement-breakpoint
+ALTER TABLE "strava_activities" ADD COLUMN "listed_at" timestamp DEFAULT now() NOT NULL;--> statement-breakpoint
 ALTER TABLE "strava_activities" ADD COLUMN "efforts_synced_at" timestamp;--> statement-breakpoint
 ALTER TABLE "segment_efforts" ADD CONSTRAINT "segment_efforts_user_id_activity_id_strava_activities_user_id_activity_id_fk" FOREIGN KEY ("user_id","activity_id") REFERENCES "public"."strava_activities"("user_id","activity_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "segment_efforts_segment_idx" ON "segment_efforts" USING btree ("user_id","segment_id");--> statement-breakpoint

@@ -45,6 +45,17 @@ describe("clusterRoutes", () => {
     expect(groups[0].sort()).toEqual(["a", "b"]);
   });
 
+  test("does not chain different courses through one between them", () => {
+    // 100 m apart each, so the outer two are too far apart to be one course.
+    const groups = clusterRoutes([
+      ride("west", wave()),
+      ride("middle", wave(0.0014)),
+      ride("east", wave(0.0028)),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveLength(2);
+  });
+
   test("the other way round is another route", () => {
     expect(clusterRoutes([ride("a", wave()), ride("b", wave().reverse())])).toEqual([]);
   });

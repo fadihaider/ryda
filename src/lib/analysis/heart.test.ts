@@ -78,6 +78,15 @@ test("peakMean finds the best window, and none that does not fit", () => {
   expect(peakMean([1, 2], 3)).toBeNull();
 });
 
+test("peakMean does not join two efforts across a stop", () => {
+  const values = [...Array(600).fill(170), ...Array(1200).fill(NaN), ...Array(600).fill(170)];
+  expect(peakMean(values, 600)).toBe(170);
+  expect(peakMean(values, 1200)).toBeNull();
+  // A few lost seconds are no reason to discard the effort around them.
+  values.fill(NaN, 100, 110);
+  expect(peakMean(values, 300)).toBe(170);
+});
+
 describe("suggestHeartRates", () => {
   const hard = { 10: 188, 1200: 171, 3600: 160 };
 

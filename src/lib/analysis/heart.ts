@@ -116,17 +116,33 @@ export function heartRateLoad(
   return ((sum / moving.length) * seconds * 100) / (3600 * trimpRate(profile.lthr, profile));
 }
 
-/** Highest mean over any `window` consecutive samples, or null if too short. */
+/** A window with more of it missing than this says nothing about its mean. */
+const MAX_MISSING = 0.1;
+
+/**
+ * Highest mean over any `window` consecutive seconds, or null when none is
+ * complete enough. Missing seconds are NaN and keep their place: two hard blocks
+ * either side of a café stop are not one long effort.
+ */
 export function peakMean(values: ArrayLike<number>, window: number): number | null {
-  if (values.length < window) return null;
   let sum = 0;
-  for (let i = 0; i < window; i++) sum += values[i];
-  let best = sum;
-  for (let i = window; i < values.length; i++) {
-    sum += values[i] - values[i - window];
-    if (sum > best) best = sum;
+  let count = 0;
+  let best: number | null = null;
+  for (let i = 0; i < values.length; i++) {
+    if (!Number.isNaN(values[i])) {
+      sum += values[i];
+      count++;
+    }
+    const out = values[i - window];
+    if (i >= window && !Number.isNaN(out)) {
+      sum -= out;
+      count--;
+    }
+    if (i + 1 >= window && count >= window * (1 - MAX_MISSING)) {
+      best = Math.max(best ?? 0, sum / count);
+    }
   }
-  return best / window;
+  return best;
 }
 
 /** How far back a hard effort still says something about today's threshold. */

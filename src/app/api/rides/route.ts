@@ -34,17 +34,14 @@ export async function GET(request: Request) {
     .orderBy(desc(rides.startedAt));
 
   return Response.json({
+    userId: user.id,
     rides: rows.map(({ ride, watts, metered }) => toWire(ride, metered ? null : watts)),
   });
 }
 
 interface PushBody {
   ride: PushedRide;
-  /**
-   * Omit to correct a stored ride's name or device calories without re-sending
-   * its samples: a megabyte per ride is a lot to change one field.
-   */
-  streams?: WireStreams;
+  streams: WireStreams;
 }
 
 /**
@@ -67,27 +64,8 @@ export async function POST(request: Request) {
   }
 
   const { ride, streams } = body ?? {};
-  if (!ride?.id) {
-    return Response.json({ error: "expected { ride }" }, { status: 400 });
-  }
-
-  // Summary-only update. Deliberately cannot create a ride: without streams
-  // there would be nothing to analyse, and a row that exists but has no samples
-  // is worse than no row.
-  if (!streams?.channels) {
-    const updated = await db
-      .update(schema.rides)
-      .set({
-        name: ride.name,
-        reportedCalories: ride.reportedCalories ?? null,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(schema.rides.id, ride.id), eq(schema.rides.userId, user.id)))
-      .returning({ id: schema.rides.id });
-    if (updated.length === 0) {
-      return Response.json({ error: "not found — send streams to create it" }, { status: 404 });
-    }
-    return Response.json({ id: ride.id, updated: "summary" });
+  if (!ride?.id || !streams?.channels) {
+    return Response.json({ error: "expected { ride, streams }" }, { status: 400 });
   }
 
   // Decode before writing, so a malformed payload fails here rather than
@@ -191,9 +169,7 @@ function toWire(
     // the recording device wrote, and says which it used.
     kilojoules: kilojoulesFrom(row.meanPower, row.movingSeconds),
     ...energyFor(row.reportedCalories, row.meanPower, row.movingSeconds),
-    // Echoed back, not just consumed. A client diffs its local copy against
-    // this to decide what to push; a field the server accepts but never returns
-    // reads as permanently unsynced, and every sync re-uploads it forever.
+    // The device's own figure, which a browser pulling the ride down keeps.
     reportedCalories: row.reportedCalories,
     origin: row.source,
     stravaActivityId: row.stravaActivityId,

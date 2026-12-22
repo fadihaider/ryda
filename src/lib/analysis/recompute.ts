@@ -3,7 +3,7 @@ import { db, schema } from "@/db";
 import { analyseRide, analysisKey } from "@/lib/analysis/analyse";
 import type { AltitudeSource } from "@/lib/analysis/types";
 import type { RiderSettings } from "@/lib/rider-settings";
-import { analysisColumns } from "@/lib/rides/server-store";
+import { analysisColumns, loadRiderSettings } from "@/lib/rides/server-store";
 import { decodeStoredStreams } from "@/lib/sync/wire";
 
 /**
@@ -30,10 +30,23 @@ export interface RecomputeResult {
   failed: number;
 }
 
-export async function recomputeRides(
+/** Re-derive the rider's stale rides, stopping at `deadline` (epoch ms). */
+export async function recomputeRides(userId: string, deadline: number): Promise<RecomputeResult> {
+  const total: RecomputeResult = { recomputed: 0, failed: 0 };
+  // Again until a pass finds nothing: a settings change landing halfway through
+  // starts a run of its own, and whichever finishes last has to be right.
+  for (;;) {
+    const pass = await recomputePass(userId, await loadRiderSettings(userId), deadline);
+    total.recomputed += pass.recomputed;
+    total.failed = pass.failed;
+    if (pass.recomputed === 0 || Date.now() >= deadline) return total;
+  }
+}
+
+async function recomputePass(
   userId: string,
   settings: RiderSettings,
-  { all = false, deadline = Infinity } = {},
+  deadline: number,
 ): Promise<RecomputeResult> {
   const { rides, rideStreams } = schema;
   const stale = or(isNull(rides.analysisKey), ne(rides.analysisKey, analysisKey(settings)));
@@ -44,7 +57,7 @@ export async function recomputeRides(
       speedIsDerived: rides.speedIsDerived,
     })
     .from(rides)
-    .where(and(eq(rides.userId, userId), all ? undefined : stale));
+    .where(and(eq(rides.userId, userId), stale));
 
   let recomputed = 0;
   let failed = 0;

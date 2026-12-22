@@ -57,15 +57,16 @@ export function clusterRoutes(candidates: RouteCandidate[]): string[][] {
     .map((c) => ({ ...c, points: resample(c.points) }))
     .filter((c): c is Prepared => c.points !== null)
     .sort((a, b) => a.distance - b.distance);
-  const parent = rides.map((_, i) => i);
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  for (let i = 0; i < rides.length; i++) {
-    for (let j = i + 1; j < rides.length; j++) {
-      if (rides[j].distance > rides[i].distance * 1.14) break;
-      if (find(i) !== find(j) && sameRoute(rides[i], rides[j])) parent[find(j)] = find(i);
-    }
+  // A ride joins a route only if it matches every ride already on it. Chaining
+  // through a middle one would put two different courses in the same ranking.
+  const groups: Prepared[][] = [];
+  for (const ride of rides) {
+    const group = groups.find((g) => g.every((other) => sameRoute(other, ride)));
+    if (group) group.push(ride);
+    else groups.push([ride]);
   }
-  const groups = new Map<number, string[]>();
-  rides.forEach((r, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), r.id]));
-  return [...groups.values()].filter((g) => g.length > 1).sort((a, b) => b.length - a.length);
+  return groups
+    .filter((g) => g.length > 1)
+    .sort((a, b) => b.length - a.length)
+    .map((g) => g.map((r) => r.id));
 }

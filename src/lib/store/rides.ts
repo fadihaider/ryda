@@ -54,6 +54,8 @@ export interface RideSummary extends Omit<AnalysisSummary, "loadSource" | "analy
   stravaActivityId?: number | null;
   /** Strava's own estimate of mean power, for rides without a meter. */
   stravaAverageWatts?: number | null;
+  /** Imported from a file since the account last received its samples. */
+  unsent?: boolean;
 }
 
 interface StreamRecord {
@@ -174,6 +176,7 @@ export interface SaveRideInput {
     | "source"
     | "stravaActivityId"
     | "stravaAverageWatts"
+    | "unsent"
   >;
 }
 
@@ -191,11 +194,15 @@ export async function saveRide({ ride, summary, curve, origin }: SaveRideInput):
     return await tx(db, [RIDES, STREAMS, CURVES], "readwrite", async (t) => {
       const rides = t.objectStore(RIDES);
       const existing = await wrap<RideSummary | undefined>(rides.get(id));
+      // A copy from the account never replaces a file. One can have been
+      // imported while the copy was still downloading.
+      if (origin && existing && existing.source !== "strava") return { id, replaced: false };
 
       const row: RideSummary = {
         ...summary,
         id,
-        name: ride.name,
+        // Strava's name for the ride, once it is known, is the one to keep.
+        name: existing?.stravaActivityId && !origin ? existing.name : ride.name,
         startedAt: ride.startedAt,
         localDate: toLocalDate(ride.startedAt),
         sport: ride.sport,
@@ -209,6 +216,7 @@ export async function saveRide({ ride, summary, curve, origin }: SaveRideInput):
         stravaAverageWatts: origin
           ? origin.stravaAverageWatts
           : (existing?.stravaAverageWatts ?? null),
+        unsent: origin === undefined,
       };
 
       rides.put(row);
@@ -274,7 +282,7 @@ export async function listCurves(): Promise<DatedCurve[]> {
 /** Change a stored ride's descriptive fields without touching its samples. */
 export async function updateRideDetails(
   id: string,
-  patch: Partial<Pick<RideSummary, "name" | "stravaActivityId" | "stravaAverageWatts">>,
+  patch: Partial<Pick<RideSummary, "name" | "stravaActivityId" | "stravaAverageWatts" | "unsent">>,
 ): Promise<void> {
   const db = await openDb();
   try {
@@ -324,6 +332,20 @@ export async function deleteRide(id: string): Promise<void> {
       t.objectStore(RIDES).delete(id);
       t.objectStore(STREAMS).delete(id);
       t.objectStore(CURVES).delete(id);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** Drop Strava's copy of a ride, unless a file has taken its place meanwhile. */
+export async function deleteStravaCopy(id: string): Promise<void> {
+  const db = await openDb();
+  try {
+    await tx(db, [RIDES, STREAMS, CURVES], "readwrite", async (t) => {
+      const row = await wrap<RideSummary | undefined>(t.objectStore(RIDES).get(id));
+      if (row?.source !== "strava") return;
+      for (const store of [RIDES, STREAMS, CURVES]) t.objectStore(store).delete(id);
     });
   } finally {
     db.close();

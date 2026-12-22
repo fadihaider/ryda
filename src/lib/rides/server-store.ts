@@ -1,4 +1,4 @@
-import { and, eq, gte, lte } from "drizzle-orm";
+import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { AnalysisSummary } from "@/lib/analysis/analyse";
 import type { RideStreams } from "@/lib/analysis/types";
@@ -15,19 +15,28 @@ import { isSameRide, MATCH_TOLERANCE_SECONDS, type RideTiming } from "./match";
 
 export type RideRow = typeof schema.rides.$inferInsert;
 
+/**
+ * Store a ride and its samples, both or neither: a ride without samples would
+ * never be sent again, because the server already lists it.
+ */
 export async function writeRide(row: RideRow, streams: RideStreams): Promise<void> {
+  const { rides, rideStreams } = schema;
   // Left out of the update when absent, so re-uploading a file over a ride
-  // that Strava already linked keeps the link instead of nulling it.
+  // that Strava already linked keeps the link instead of nulling it. The name
+  // goes with the link: Strava's is the one the rider sees everywhere else.
   const { stravaActivityId, ...rest } = row;
-  const set = stravaActivityId == null ? rest : row;
+  const set =
+    stravaActivityId == null
+      ? {
+          ...rest,
+          name: sql`case when ${rides.stravaActivityId} is null then excluded.name else ${rides.name} end`,
+        }
+      : row;
 
-  // Conflict target is the composite key: a ride id is only unique within an
-  // account, so targeting id alone would let one rider's upload overwrite
-  // another's ride when they rode together.
-  await db
-    .insert(schema.rides)
-    .values(row)
-    .onConflictDoUpdate({ target: [schema.rides.userId, schema.rides.id], set });
+  // A file can have been uploaded while Strava's samples were being fetched. The
+  // file wins, so a Strava copy only ever writes over another Strava copy.
+  const isStrava = row.source === "strava";
+  const stillStrava = sql`exists (select 1 from ${rides} where ${rides.userId} = ${row.userId} and ${rides.id} = ${row.id} and ${rides.source} = 'strava')`;
 
   const buffers = {
     rideId: row.id,
@@ -45,13 +54,27 @@ export async function writeRide(row: RideRow, streams: RideStreams): Promise<voi
     paused: toBuffer(streams.paused),
   };
 
-  await db
-    .insert(schema.rideStreams)
-    .values(buffers)
-    .onConflictDoUpdate({
-      target: [schema.rideStreams.userId, schema.rideStreams.rideId],
-      set: buffers,
-    });
+  await db.batch([
+    // Conflict target is the composite key: a ride id is only unique within an
+    // account, so targeting id alone would let one rider's upload overwrite
+    // another's ride when they rode together.
+    db
+      .insert(rides)
+      .values(row)
+      .onConflictDoUpdate({
+        target: [rides.userId, rides.id],
+        set,
+        setWhere: isStrava ? eq(rides.source, "strava") : undefined,
+      }),
+    db
+      .insert(rideStreams)
+      .values(buffers)
+      .onConflictDoUpdate({
+        target: [rideStreams.userId, rideStreams.rideId],
+        set: buffers,
+        setWhere: isStrava ? stillStrava : undefined,
+      }),
+  ]);
 }
 
 export interface NearbyRide {
@@ -106,20 +129,21 @@ export async function supersedeStravaCopies(
   for (const copy of copies) {
     await db
       .delete(schema.rides)
-      .where(and(eq(schema.rides.userId, userId), eq(schema.rides.id, copy.id)));
+      .where(
+        and(
+          eq(schema.rides.userId, userId),
+          eq(schema.rides.id, copy.id),
+          eq(schema.rides.source, "strava"),
+        ),
+      );
   }
 
-  const activityId = copies.find((c) => c.stravaActivityId != null)?.stravaActivityId;
-  if (activityId == null) return;
+  const linked = copies.find((c) => c.stravaActivityId != null);
+  if (!linked) return;
   await db
     .update(schema.rides)
-    .set({ stravaActivityId: activityId, updatedAt: new Date() })
-    .where(
-      and(
-        eq(schema.rides.userId, userId),
-        eq(schema.rides.id, kept.id),
-      ),
-    );
+    .set({ stravaActivityId: linked.stravaActivityId, name: linked.name, updatedAt: new Date() })
+    .where(and(eq(schema.rides.userId, userId), eq(schema.rides.id, kept.id)));
 }
 
 /** The rider's saved numbers, or null when they have saved none. */

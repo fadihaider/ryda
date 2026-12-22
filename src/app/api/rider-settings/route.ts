@@ -70,7 +70,7 @@ export async function PUT(request: Request) {
   // stops the ride list and the ride screen disagreeing: the list serves stored
   // figures and the screen recomputes live, and without this they are answers
   // from different days.
-  const { recomputed } = await recomputeRides(user.id, settings, { deadline: Date.now() + 45_000 });
+  const { recomputed } = await recomputeRides(user.id, Date.now() + 45_000);
 
   const body: RiderSettingsResponse = { settings, source: "saved", recomputed };
   return Response.json(body);

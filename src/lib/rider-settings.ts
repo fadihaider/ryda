@@ -129,9 +129,10 @@ export const BOUNDS = {
 export function sanitise(s: RiderSettings): RiderSettings {
   const clamp = (field: keyof typeof BOUNDS) => {
     const [lo, hi] = BOUNDS[field];
-    return Number.isFinite(s[field])
-      ? Math.min(hi, Math.max(lo, s[field]))
-      : DEFAULT_SETTINGS[field];
+    if (!Number.isFinite(s[field])) return DEFAULT_SETTINGS[field];
+    const value = Math.min(hi, Math.max(lo, s[field]));
+    // Mass can be fractional. Watts and beats are stored as whole numbers.
+    return field.endsWith("Kg") ? value : Math.round(value);
   };
   return {
     riderKg: clamp("riderKg"),

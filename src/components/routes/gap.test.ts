@@ -47,6 +47,14 @@ describe("timeGap", () => {
     expect(gap.metres.at(-1)).toBe(500);
   });
 
+  test("measures from where each ride starts, not from zero", () => {
+    const late = ride(Array(100).fill(10));
+    late.distance = Array.from(late.distance, (d) => d + 500);
+    const gap = timeGap(late, ride(Array(100).fill(10)))!;
+    expect(gap.metres.at(-1)).toBe(1000);
+    expect(Math.max(...gap.seconds.map(Math.abs))).toBeLessThan(1e-6);
+  });
+
   test("has nothing to compare when a ride never moved", () => {
     expect(timeGap(ride([0, 0, 0]), ride([5, 5]))).toBeNull();
   });

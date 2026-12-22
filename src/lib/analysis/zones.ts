@@ -65,7 +65,7 @@ export interface ZoneSlice extends Zone {
 }
 
 /**
- * Drop the samples where the bike was not moving.
+ * Drop the samples where the bike was not moving, and any that are NaN.
  *
  * A rider waiting at a red light is not spending time in zone 1. Counting it
  * there would make every urban ride look like a recovery spin, and the longer
@@ -79,11 +79,12 @@ export function movingOnly(
 ): Float32Array {
   const n = Math.min(values.length, distance.length, time.length);
   const resting = restingMask(distance, time, paused, n);
+  const counts = (i: number) => !resting[i] && !Number.isNaN(values[i]);
   let keep = 0;
-  for (let i = 0; i < n; i++) if (!resting[i]) keep++;
+  for (let i = 0; i < n; i++) if (counts(i)) keep++;
   const out = new Float32Array(keep);
   let j = 0;
-  for (let i = 0; i < n; i++) if (!resting[i]) out[j++] = values[i];
+  for (let i = 0; i < n; i++) if (counts(i)) out[j++] = values[i];
   return out;
 }
 

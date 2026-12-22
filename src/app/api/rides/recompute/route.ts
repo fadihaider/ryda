@@ -1,6 +1,7 @@
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { recomputeRides } from "@/lib/analysis/recompute";
-import { loadRiderSettings } from "@/lib/rides/server-store";
 
 export const maxDuration = 60;
 
@@ -15,6 +16,10 @@ export async function POST(request: Request) {
   const user = await requireUser(request);
   if (!user) return Response.json({ error: "sign in first" }, { status: 401 });
 
-  const result = await recomputeRides(user.id, await loadRiderSettings(user.id), { all: true });
-  return Response.json(result);
+  // Marked stale first, so what this request has no time for is still done later.
+  await db
+    .update(schema.rides)
+    .set({ analysisKey: null })
+    .where(eq(schema.rides.userId, user.id));
+  return Response.json(await recomputeRides(user.id, Date.now() + 45_000));
 }

@@ -1,6 +1,7 @@
 import {
   DEFAULT_SETTINGS,
   loadSettings,
+  sanitise,
   saveSettings,
   type RiderSettings,
 } from "@/lib/rider-settings";
@@ -25,8 +26,10 @@ export async function pushSettings(settings: RiderSettings): Promise<void> {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(settings),
     });
-    // Signed out is not unsent: signing in later has its own rule below.
-    if (res.ok || res.status === 401) markUnsent(false);
+    // Signed out is not unsent: signing in later has its own rule below. And a
+    // save made since this one was sent still has to go.
+    const latest = JSON.stringify(loadSettings()) === JSON.stringify(sanitise(settings));
+    if (res.status === 401 || (res.ok && latest)) markUnsent(false);
   } catch {
     // Offline. Not worth interrupting a save.
   }
@@ -46,7 +49,7 @@ export function pushSettingsSoon(settings: RiderSettings): void {
   pending = setTimeout(() => void pushSettings(settings), PUSH_DELAY_MS);
 }
 
-function markUnsent(unsent: boolean): void {
+export function markUnsent(unsent: boolean): void {
   try {
     if (unsent) localStorage.setItem(UNSENT_KEY, "1");
     else localStorage.removeItem(UNSENT_KEY);
@@ -88,6 +91,8 @@ export async function reconcileSettings(): Promise<RiderSettings> {
     return local;
   }
   if (!remote) return local;
+  // Edited while that was on its way: the edit is newer than the answer.
+  if (hasUnsent()) return loadSettings();
 
   const serverHasReal = remote.source === "saved" && remote.settings.configured;
   if (serverHasReal) {

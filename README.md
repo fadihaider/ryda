@@ -65,7 +65,7 @@ wired up.
 | script | |
 |---|---|
 | `npm run dev` | dev server |
-| `npm test` | unit tests (176) |
+| `npm test` | unit tests (178) |
 | `npm run audit:power -- <strava-export-dir>` | cross-check the estimator against Strava's own |
 | `npm run db:migrate` | apply migrations (reads `.env.local`) |
 | `npm run typecheck` | `tsc --noEmit` |
@@ -333,7 +333,7 @@ the module worker rejects the MIME type, and the map silently never loads.
 npm test
 ```
 
-176 tests. The interesting ones are regressions pinning bugs that failed
+178 tests. The interesting ones are regressions pinning bugs that failed
 *silently* and produced plausible numbers:
 
 - Raw altitude summing reports 770 m of climbing on a ride with 22 m of relief
@@ -357,7 +357,7 @@ and the phone together. Sign-in returns the bearer token.
 |---|---|
 | `POST /api/auth/sign-in/email` | returns `{ token, user }` |
 | `GET /api/rides` | summaries, newest first |
-| `POST /api/rides` | store one ride with its samples, idempotent on its id; without samples, correct a stored ride's name or device calories |
+| `POST /api/rides` | store one ride with its samples, idempotent on its id |
 | `POST /api/rides/recompute` | derive every ride's figures again |
 | `GET, PUT /api/rider-settings` | the rider's numbers; a PUT merges over what is saved |
 | `DELETE /api/rides?id=` | 404s if it isn't yours |

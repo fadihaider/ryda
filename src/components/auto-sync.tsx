@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { pushQuietly } from "@/lib/sync/client";
-import { reconcileSettings } from "@/lib/sync/settings";
-import { ensureCurrent } from "@/lib/store/library";
+import { syncQuietly } from "@/lib/sync/client";
 
 const LAST_RUN_KEY = "ryda-last-auto-sync";
 const INTERVAL_MS = 10 * 60_000;
@@ -16,16 +14,10 @@ const INTERVAL_MS = 10 * 60_000;
  */
 export function AutoSync() {
   useEffect(() => {
-    const run = async () => {
-      if (document.visibilityState !== "visible" || !due()) return;
-      try {
-        await pushQuietly(await reconcileSettings());
-        await ensureCurrent();
-      } catch {
-        // Offline or signed out. The account page has the deliberate version.
-      }
+    const run = () => {
+      if (document.visibilityState === "visible" && due()) void syncQuietly();
     };
-    void run();
+    run();
     document.addEventListener("visibilitychange", run);
     return () => document.removeEventListener("visibilitychange", run);
   }, []);

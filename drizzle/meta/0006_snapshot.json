@@ -1,5 +1,5 @@
 {
-  "id": "a4e4d51d-8fae-4f5c-a0a9-37db752da063",
+  "id": "35c1d1bd-3677-4b22-98ba-fee0584d1243",
   "prevId": "cf54a7cb-b996-4f1a-a776-a081804bcda1",
   "version": "7",
   "dialect": "postgresql",
@@ -1020,6 +1020,13 @@
           "type": "real",
           "primaryKey": false,
           "notNull": false
+        },
+        "listed_at": {
+          "name": "listed_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "efforts_synced_at": {
           "name": "efforts_synced_at",

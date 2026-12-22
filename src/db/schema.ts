@@ -328,6 +328,8 @@ export const stravaActivities = pgTable(
     deviceWatts: boolean("device_watts").notNull().default(false),
     /** Mean power as Strava has it: measured with a meter, else its estimate. */
     averageWatts: real("average_watts"),
+    /** When this app first saw the activity, which is not when it was ridden. */
+    listedAt: timestamp("listed_at").notNull().defaultNow(),
     /** When the segment efforts were read. Null means they still have to be. */
     effortsSyncedAt: timestamp("efforts_synced_at"),
     /** New rides jump the backfill queue, so today's ride is not stuck behind 2019. */

@@ -357,7 +357,7 @@ async function processQueue(client: StravaClient, settings: RiderSettings, deadl
 // Segment efforts
 // ---------------------------------------------------------------------------
 
-/** Strava can take a while to match a new ride to its segments. */
+/** Strava can take a while to match a new upload to its segments. */
 const EFFORTS_SETTLE_MS = 2 * 86_400_000;
 
 async function importEfforts(client: StravaClient, row: QueueRow): Promise<void> {
@@ -368,8 +368,8 @@ async function importEfforts(client: StravaClient, row: QueueRow): Promise<void>
   } catch (e) {
     if (!(e instanceof NotFoundError)) throw e;
   }
-  // None yet is not none ever: leave a recent ride to be asked about again.
-  if (efforts.length === 0 && Date.now() - row.startedAt.getTime() < EFFORTS_SETTLE_MS) return;
+  // None yet is not none ever: leave a new activity to be asked about again.
+  if (efforts.length === 0 && Date.now() - row.listedAt.getTime() < EFFORTS_SETTLE_MS) return;
 
   const { userId, activityId } = row;
   const done = db
@@ -659,8 +659,16 @@ async function removeStravaCopy(userId: string, activityId: number) {
       ),
     );
   await db
+    .delete(schema.segmentEfforts)
+    .where(
+      and(
+        eq(schema.segmentEfforts.userId, userId),
+        eq(schema.segmentEfforts.activityId, activityId),
+      ),
+    );
+  await db
     .update(schema.stravaActivities)
-    .set({ state: "skipped", updatedAt: new Date() })
+    .set({ state: "skipped", effortsSyncedAt: null, updatedAt: new Date() })
     .where(
       and(
         eq(schema.stravaActivities.userId, userId),

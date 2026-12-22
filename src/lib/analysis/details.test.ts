@@ -45,6 +45,11 @@ describe("bestTime", () => {
     expect(bestTime([0, 10, 20], [0, 100, 300], 100)).toBeCloseTo(5, 5);
   });
 
+  test("may start between samples and finish on one", () => {
+    expect(bestTime([0, 10, 20], [0, 300, 400], 200)).toBeCloseTo(20 / 3, 5);
+    expect(bestTime([0, 10, 20, 30], [0, 100, 400, 500], 350)).toBeCloseTo(15, 5);
+  });
+
   test("counts stops, and is null when the ride is too short", () => {
     expect(bestTime([0, 10, 60, 70], [0, 100, 100, 200], 200)).toBe(70);
     expect(bestTime([0, 10], [0, 100], 200)).toBeNull();

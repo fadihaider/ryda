@@ -1,10 +1,9 @@
 import { buildPowerCurve } from "@/lib/analysis/curve";
 import { analyseRide } from "@/lib/analysis/analyse";
 import { rideDetails } from "@/lib/analysis/details";
-import type { RiderSettings } from "@/lib/rider-settings";
 import { isSameRide } from "@/lib/rides/match";
 import {
-  deleteRide,
+  deleteStravaCopy,
   getStreams,
   listRides,
   saveRide,
@@ -12,9 +11,9 @@ import {
   type RideSummary,
 } from "@/lib/store/rides";
 import { dismissedRides, forgetDismissals } from "@/lib/store/dismissed";
-import { libraryChanged } from "@/lib/store/library";
+import { ensureCurrent, libraryChanged } from "@/lib/store/library";
 import { decodeStreams, encodeStreams, type PushedRide, type WireRide, type WireStreams } from "./wire";
-import { differs } from "./diff";
+import { markUnsent, reconcileSettings } from "./settings";
 
 /**
  * Two-way sync between this browser and the account.
@@ -44,14 +43,11 @@ export interface SyncProgress {
 
 export interface SyncResult {
   pushed: number;
-  /** Rides already on the server that were renamed or completed here. */
-  updated: number;
   pulled: number;
   /** Strava copies removed here because the server no longer has them. */
   removed: number;
   failed: { id: string; reason: string }[];
 }
-
 
 function toPushedRide(summary: RideSummary): PushedRide {
   return {
@@ -66,19 +62,29 @@ function toPushedRide(summary: RideSummary): PushedRide {
   };
 }
 
-export async function fetchRemoteRides(): Promise<WireRide[]> {
+export async function fetchRemoteRides(): Promise<{ userId: string; rides: WireRide[] }> {
   const res = await fetch("/api/rides");
-  if (res.status === 401) throw new NotSignedInError();
+  if (res.status === 401) throw new Error("not signed in");
   if (!res.ok) throw new Error(`could not list rides (${res.status})`);
-  const body = (await res.json()) as { rides: WireRide[] };
-  return body.rides;
+  return (await res.json()) as { userId: string; rides: WireRide[] };
 }
 
-export class NotSignedInError extends Error {
+/** The account this browser's rides are kept in step with. */
+const ACCOUNT_KEY = "ryda-account";
+
+export class OtherAccountError extends Error {
   constructor() {
-    super("not signed in");
-    this.name = "NotSignedInError";
+    super("this browser's rides belong to another account");
+    this.name = "OtherAccountError";
   }
+}
+
+export interface SyncOptions {
+  onProgress?: (progress: SyncProgress) => void;
+  /** Nobody asked for this one, so rides removed from this browser stay out. */
+  automatic?: boolean;
+  /** Merge this browser's rides into the account even if they came from another. */
+  adopt?: boolean;
 }
 
 let last: Promise<unknown> = Promise.resolve();
@@ -89,25 +95,29 @@ let last: Promise<unknown> = Promise.resolve();
  * waits its turn rather than sharing the run in progress, which may already be
  * past the rides it was called for.
  */
-export function sync(
-  settings: RiderSettings,
-  onProgress?: (progress: SyncProgress) => void,
-  options: { automatic?: boolean } = {},
-): Promise<SyncResult> {
-  const run = last.then(() => runSync(settings, onProgress, options.automatic === true));
+export function sync(options: SyncOptions = {}): Promise<SyncResult> {
+  const run = last.then(() => runSync(options));
   last = run.catch(() => {});
   return run;
 }
 
-async function runSync(
-  settings: RiderSettings,
-  onProgress: ((progress: SyncProgress) => void) | undefined,
-  automatic: boolean,
-): Promise<SyncResult> {
-  const [listed, remote] = await Promise.all([listRides(), fetchRemoteRides()]);
+async function runSync({ onProgress, automatic, adopt }: SyncOptions): Promise<SyncResult> {
+  const { userId, rides: remote } = await fetchRemoteRides();
+  // Before anything moves in either direction: a browser two people sign in on
+  // must not hand one of them the other's rides.
+  const account = localStorage.getItem(ACCOUNT_KEY);
+  if (account !== null && account !== userId) {
+    if (!adopt && (await listRides()).length > 0) throw new OtherAccountError();
+    markUnsent(false);
+  }
+  localStorage.setItem(ACCOUNT_KEY, userId);
+
+  // Before any ride moves too. Rides pulled down are analysed with these.
+  const settings = await reconcileSettings();
+  const listed = await listRides();
   const remoteIds = new Set(remote.map((r) => r.id));
   const byId = new Map(remote.map((r) => [r.id, r]));
-  const result: SyncResult = { pushed: 0, updated: 0, pulled: 0, removed: 0, failed: [] };
+  const result: SyncResult = { pushed: 0, pulled: 0, removed: 0, failed: [] };
 
   // A Strava copy the server no longer holds was deleted on Strava, retagged
   // as something other than a ride, or replaced by a file. Uploading it back
@@ -115,7 +125,7 @@ async function runSync(
   const local: RideSummary[] = [];
   for (const r of listed) {
     if (r.source === "strava" && !remoteIds.has(r.id)) {
-      await deleteRide(r.id);
+      await deleteStravaCopy(r.id);
       result.removed++;
     } else {
       local.push(r);
@@ -124,27 +134,27 @@ async function runSync(
   const localIds = new Set(local.map((r) => r.id));
   const localFiles = local.filter((r) => r.source !== "strava");
 
-  // Name and link follow the server for anything tied to a Strava activity,
-  // so a rename on Strava is not pushed straight back as the old name.
+  // Files the server lacks, files imported again since it last had them, and
+  // files whose server copy is still Strava's.
+  const toPush = localFiles.filter(
+    (r) => r.unsent || !remoteIds.has(r.id) || byId.get(r.id)?.origin === "strava",
+  );
+
+  // Name, link and Strava's figure follow the server, where Strava's renames
+  // and deletions arrive.
   for (const r of local) {
     const there = byId.get(r.id);
-    if (!there?.stravaActivityId) continue;
+    if (!there || r.unsent) continue;
     const { name, stravaActivityId, stravaAverageWatts } = there;
     if (
       r.name !== name ||
-      r.stravaActivityId !== stravaActivityId ||
+      (r.stravaActivityId ?? null) !== stravaActivityId ||
       (r.stravaAverageWatts ?? null) !== stravaAverageWatts
     ) {
       await updateRideDetails(r.id, { name, stravaActivityId, stravaAverageWatts });
-      r.name = name;
-      r.stravaActivityId = stravaActivityId;
     }
   }
 
-  // Files the server lacks, plus files whose server copy is still Strava's.
-  const toPush = localFiles.filter(
-    (r) => !remoteIds.has(r.id) || byId.get(r.id)?.origin === "strava",
-  );
   for (let i = 0; i < toPush.length; i++) {
     const summary = toPush[i];
     onProgress?.({ phase: "push", done: i + 1, total: toPush.length, name: summary.name });
@@ -160,6 +170,7 @@ async function runSync(
         }),
       });
       if (!res.ok) throw new Error(`server said ${res.status}`);
+      await updateRideDetails(summary.id, { unsent: false });
       result.pushed++;
     } catch (e) {
       result.failed.push({ id: summary.id, reason: reasonOf(e) });
@@ -169,37 +180,10 @@ async function runSync(
   // The server dropped its Strava copy of anything just uploaded as a file;
   // drop this browser's copy too rather than waiting for the next sync.
   const uploaded = toPush.filter((r) => !result.failed.some((f) => f.id === r.id));
-  const superseded = new Set<string>();
   for (const r of local) {
     if (r.source === "strava" && uploaded.some((f) => f.id !== r.id && isSameRide(f, r))) {
-      await deleteRide(r.id);
-      superseded.add(r.id);
+      await deleteStravaCopy(r.id);
       result.removed++;
-    }
-  }
-
-  // Rides the server already has, renamed here or with a calorie figure it
-  // lacks. Sent without streams: the samples have not changed.
-  const pushedIds = new Set(toPush.map((r) => r.id));
-  const toUpdate = local.filter((r) => {
-    const there = byId.get(r.id);
-    return (
-      there !== undefined && !pushedIds.has(r.id) && !superseded.has(r.id) && differs(r, there)
-    );
-  });
-  for (let i = 0; i < toUpdate.length; i++) {
-    const summary = toUpdate[i];
-    onProgress?.({ phase: "push", done: i + 1, total: toUpdate.length, name: summary.name });
-    try {
-      const res = await fetch("/api/rides", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ride: toPushedRide(summary) }),
-      });
-      if (!res.ok) throw new Error(`server said ${res.status}`);
-      result.updated++;
-    } catch (e) {
-      result.failed.push({ id: summary.id, reason: reasonOf(e) });
     }
   }
 
@@ -270,7 +254,7 @@ function reasonOf(e: unknown): string {
 }
 
 /**
- * Push whatever this browser knows that the account does not, quietly.
+ * Sync without being asked, and without saying so.
  *
  * Called after an import so a ride reaches the phone without anyone having to
  * remember a second step. Importing and syncing being separate actions is how a
@@ -281,12 +265,13 @@ function reasonOf(e: unknown): string {
  * all when signed out, which is a supported way to use this app rather than an
  * error.
  */
-export async function pushQuietly(settings: RiderSettings): Promise<void> {
+export async function syncQuietly(): Promise<void> {
   try {
-    await sync(settings, undefined, { automatic: true });
+    await sync({ automatic: true });
     libraryChanged();
+    await ensureCurrent();
   } catch {
-    // Signed out, or offline. The Sync button on the account page remains the
-    // deliberate path; this is only ever an accelerator.
+    // Signed out, offline, or another account's browser. The Sync button on the
+    // account page remains the deliberate path; this is only an accelerator.
   }
 }
