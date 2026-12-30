@@ -15,7 +15,7 @@ struct LastRideWidget: Widget {
                 .containerBackground(Palette.surface1, for: .widget)
         }
         .configurationDisplayName("Last ride")
-        .description("Your most recent ride, and how long ago it was.")
+        .description("The load of your most recent ride, and how long ago it was.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
@@ -27,20 +27,22 @@ struct LastRideEntry: TimelineEntry, Sendable {
     let state: State
 
     enum State: Sendable {
-        case ride(Summary.LatestRide, daysSince: Int, form: Double)
+        case ride(Summary.LatestRide, daysSince: Int)
         case noRides
         case signedOut
         /// The keychain refused the read — an entitlement problem, not a
         /// sign-in problem, and signing in again will not touch it.
         case unreachable(OSStatus)
         /// Last known good data, when the network failed this time round.
-        case stale(Summary.LatestRide, daysSince: Int, asOf: Date)
+        case stale(Summary.LatestRide, asOf: Date)
+        /// The network failed and there is nothing from before to show.
+        case offline
     }
 }
 
 struct LastRideProvider: TimelineProvider {
     func placeholder(in context: Context) -> LastRideEntry {
-        LastRideEntry(date: Date(), state: .ride(Self.sample, daysSince: 1, form: -11))
+        LastRideEntry(date: Date(), state: .ride(Self.sample, daysSince: 1))
     }
 
     /// The Widget Gallery. Must return synchronously and must never touch the
@@ -65,17 +67,22 @@ struct LastRideProvider: TimelineProvider {
             // recomputed offline. Without these a widget shows "2 days ago"
             // until its next network refresh happens to land, which is how
             // single-entry widgets are always subtly wrong about dates.
-            if case .ride(let ride, let days, let form) = entry.state {
+            if case .ride(let ride, let days) = entry.state {
                 for ahead in 1...2 {
                     if let midnight = Self.midnight(daysAhead: ahead) {
                         entries.append(
                             LastRideEntry(
                                 date: midnight,
-                                state: .ride(ride, daysSince: days + ahead, form: form)
+                                state: .ride(ride, daysSince: days + ahead)
                             )
                         )
                     }
                 }
+            }
+
+            // The same ride again, because "as of 9:14 PM" has to become a date.
+            if case .stale = entry.state, let midnight = Self.midnight(daysAhead: 1) {
+                entries.append(LastRideEntry(date: midnight, state: entry.state))
             }
 
             // 45 minutes sits comfortably inside WidgetKit's daily budget.
@@ -86,7 +93,7 @@ struct LastRideProvider: TimelineProvider {
             case .signedOut: next = .now.addingTimeInterval(4 * 3600)
             case .unreachable: next = .now.addingTimeInterval(4 * 3600)
             case .noRides: next = .now.addingTimeInterval(6 * 3600)
-            case .stale: next = .now.addingTimeInterval(15 * 60)
+            case .stale, .offline: next = .now.addingTimeInterval(15 * 60)
             case .ride: next = .now.addingTimeInterval(45 * 60)
             }
             completion(Timeline(entries: entries, policy: .after(next)))
@@ -119,11 +126,7 @@ struct LastRideProvider: TimelineProvider {
                 SummaryCache.save(summary)
                 return LastRideEntry(
                     date: .now,
-                    state: .ride(
-                        summary.latestRide,
-                        daysSince: summary.daysSinceLastRide,
-                        form: summary.form
-                    )
+                    state: .ride(summary.latestRide, daysSince: summary.daysSinceLastRide)
                 )
             }
         } catch APIError.unauthorized {
@@ -134,14 +137,10 @@ struct LastRideProvider: TimelineProvider {
             if let cached = SummaryCache.load() {
                 return LastRideEntry(
                     date: .now,
-                    state: .stale(
-                        cached.summary.latestRide,
-                        daysSince: cached.summary.daysSinceLastRide,
-                        asOf: cached.savedAt
-                    )
+                    state: .stale(cached.summary.latestRide, asOf: cached.savedAt)
                 )
             }
-            return LastRideEntry(date: .now, state: .signedOut)
+            return LastRideEntry(date: .now, state: .offline)
         }
     }
 
@@ -154,6 +153,7 @@ struct LastRideProvider: TimelineProvider {
     static let sample = Summary.LatestRide(
         id: "sample", name: "Afternoon Ride", startedAt: .now,
         distanceKm: 105.8, movingSeconds: 15919,
-        elevationGainMeters: 262, weightedPower: 122, load: 182
+        elevationGainMeters: 262, weightedPower: 122, load: 182,
+        loadSource: .heartRate, hasMeasuredPower: false, meanHeartRate: 138
     )
 }

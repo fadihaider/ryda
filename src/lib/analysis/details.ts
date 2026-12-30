@@ -7,8 +7,9 @@ import { HEART_RATE_ZONES, movingOnly, zoneBreakdown } from "./zones";
 /**
  * What the season-wide screens need from a ride, beyond its headline figures.
  *
- * Kept on the browser's summary only. The server and the phone never ask for
- * these, and the browser holds every ride's samples to derive them from.
+ * Kept on the browser's summary only, because the browser holds every ride's
+ * samples to derive them from. The phone gets one ride's peak heart rates with
+ * that ride's streams instead.
  */
 export interface RideDetails {
   /** Highest mean heart rate by window, seconds → bpm. Too-long windows absent. */

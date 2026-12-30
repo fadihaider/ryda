@@ -45,7 +45,8 @@
   /* Training zones: one axis of increasing intensity, so one blue ramp that
      moves away from the surface. The seven power zones use all of it; the five
      heart-rate zones use 1 to 4 and 6. The API sends these names to the phone,
-     which has its own colours for them, so keep the names. */
+     so keep them. The phone's copy of every colour here is Tokens.swift, and
+     its tests fail when the two differ. */
   --zone-1: #1757ac;
   --zone-2: #2370cd;
   --zone-3: #338ced;

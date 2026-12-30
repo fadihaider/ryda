@@ -3,223 +3,287 @@ import RydaKit
 
 struct RideDetailScreen: View {
     let rideId: String
+    /// Known when the ride was picked from the list, so the title need not wait.
+    var name: String?
     @Environment(SessionStore.self) private var session
 
-    @State private var streams: RideStreams?
-    @State private var response: StreamsResponse?
-    @State private var error: String?
-    @State private var cursor = CursorModel()
+    @State private var loaded: (streams: RideStreams, response: StreamsResponse)?
+    @State private var error: (any Error)?
 
     var body: some View {
-        ScrollView {
-            if let streams, let response {
-                content(streams, response)
+        Group {
+            if let loaded {
+                ScrollView {
+                    RideContent(streams: loaded.streams, response: loaded.response)
+                        .padding(16)
+                }
             } else if let error {
-                ContentUnavailableView("Couldn't load this ride", systemImage: "exclamationmark.triangle", description: Text(error))
-                    .padding(.top, 60)
+                FailedScreen(error: error, retry: load)
             } else {
-                ProgressView().tint(Palette.inkMuted).padding(.top, 60)
+                ProgressView()
             }
         }
-        .background(Palette.surface0)
-        .navigationTitle(response?.estimate == nil ? "Ride" : (rideName ?? "Ride"))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.page)
+        .navigationTitle(name ?? loaded?.response.ride?.name ?? "Ride")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
-    private var rideName: String? { nil }
-
-    @ViewBuilder
-    private func content(_ s: RideStreams, _ r: StreamsResponse) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if let metrics = r.analysis {
-                StatGrid(metrics: metrics, estimated: s.estimateSource == .estimated)
-            }
-
-            if !s.coordinates.isEmpty {
-                RouteMap(
-                    coordinates: s.coordinates,
-                    distance: s.distance,
-                    channel: s.power,
-                    colour: Palette.power,
-                    marker: cursor.index
-                )
-                .frame(height: 260)
-                .clipShape(.rect(cornerRadius: 14))
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
-                if let power = s.power {
-                    ChannelChart(
-                        title: s.estimateSource == .estimated ? "Power (estimated)" : "Power",
-                        unit: "W", colour: Palette.power,
-                        x: s.time, y: power, cursor: cursor
-                    )
-                }
-                if let hr = s.heartRate {
-                    ChannelChart(
-                        title: "Heart rate", unit: "bpm", colour: Palette.heartRate,
-                        x: s.time, y: hr, cursor: cursor
-                    )
-                }
-                ChannelChart(
-                    title: "Elevation", unit: "m", colour: Palette.elevationLine,
-                    x: s.time, y: s.altitude.map(Float.init), filled: true, cursor: cursor
-                )
-            }
-            .padding(14)
-            .background(Palette.surface1, in: .rect(cornerRadius: 14))
-
-            if let zones = r.zones {
-                VStack(alignment: .leading, spacing: 18) {
-                    ZoneBars(
-                        title: "Power",
-                        caption: "against \(r.estimate?.settings.ftp ?? 0) W threshold",
-                        slices: zones.power
-                    )
-                    if let hr = zones.heartRate {
-                        ZoneBars(
-                            title: "Heart rate",
-                            caption: "against \(r.estimate?.settings.lthr ?? 0) bpm threshold",
-                            slices: hr
-                        )
-                    } else {
-                        Text("Set a threshold heart rate to see heart-rate zones. They're measured rather than modelled, so with no power meter they're the trustworthy half.")
-                            .font(.caption2)
-                            .foregroundStyle(Palette.inkMuted)
-                    }
-                }
-                .padding(14)
-                .background(Palette.surface1, in: .rect(cornerRadius: 14))
-            }
-
-            if let estimate = r.estimate {
-                ConfidenceNote(
-                    estimate: estimate,
-                    sampled: s.sampleCount,
-                    full: s.fullSampleCount,
-                    energySource: r.analysis?.source
-                )
-            }
-        }
-        .padding(16)
-    }
-
     private func load() async {
+        guard loaded == nil else { return }
         do {
             let response = try await session.api.streams(rideId: rideId)
-            self.streams = try RideStreams(response: response)
-            self.response = response
+            loaded = (try RideStreams(response: response), response)
+            error = nil
+        } catch is CancellationError {
         } catch APIError.unauthorized {
             await session.signOut()
         } catch {
-            self.error = String(describing: error)
+            self.error = error
         }
     }
 }
 
-private struct StatGrid: View {
-    let metrics: RideMetrics
-    let estimated: Bool
+private struct RideContent: View {
+    let streams: RideStreams
+    let response: StreamsResponse
 
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 1), count: 3) }
+    @State private var cursor = CursorModel()
+    @State private var mapColour = "Route"
 
-    /// Average speed over moving time, not elapsed — a coffee stop is not
-    /// slow riding, and every other figure here already excludes stopped time.
-    private var averageSpeedKmh: Double {
-        metrics.movingSeconds > 0
-            ? (metrics.distanceMeters / metrics.movingSeconds) * 3.6
-            : 0
-    }
+    /// Zero throughout when the bike never moved and there was no meter: the
+    /// server estimates from speed, and there was none.
+    private var hasPower: Bool { (response.analysis?.weightedPower ?? 0) > 0 }
+    private var measured: Bool { streams.estimateSource == .measured }
+    private var settings: RiderSettings? { response.estimate?.settings }
 
     var body: some View {
-        // Three rows of three, grouped by what each row answers: how far and how
-        // long, how hard, and what it cost.
-        LazyVGrid(columns: columns, spacing: 1) {
-            tile("Distance", Format.distance(metrics.distanceMeters), "km")
-            tile("Moving", Format.duration(Int(metrics.movingSeconds)), "")
-            tile("Climbing", Format.whole(metrics.elevationGainMeters), "m")
-
-            tile("Weighted", Format.whole(metrics.weightedPower), "W")
-            tile("Intensity", String(format: "%.2f", metrics.intensity), "")
-            tile("Load", Format.whole(metrics.load), "")
-
-            tile("Energy", metrics.calories.map { Format.calories($0) } ?? "—", "kcal")
-            tile("Heart rate", metrics.meanHeartRate.map { Format.whole($0) } ?? "—", "bpm")
-            tile("Speed", String(format: "%.1f", averageSpeedKmh), "km/h")
+        let channels = channels
+        VStack(alignment: .leading, spacing: 12) {
+            if let ride = response.ride {
+                Text("\(Format.weekday(ride.localDate)) · \(ride.startedAt.formatted(date: .omitted, time: .shortened)) · \(Format.rideKind(ride.sport))")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.textSecondary)
+            }
+            if let metrics = response.analysis { FigureGrid(figures: figures(metrics)) }
+            if streams.coordinates.count > 1 { map(channels) }
+            heartZones
+            if let peaks = response.heartRate?.peaks, !peaks.isEmpty {
+                Card(title: "Peak heart rate", hint: "bpm") { PeakHeartRates(peaks: peaks) }
+            }
+            Card(title: "Streams", note: "Hold a chart, then drag to read it.") {
+                StreamStack(streams: channels, distance: streams.distance, time: streams.time, cursor: cursor)
+            }
+            if hasPower { power }
         }
-        .background(Palette.hairline)
-        .clipShape(.rect(cornerRadius: 14))
     }
 
-    private func tile(_ label: String, _ value: String, _ unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label.uppercased())
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(Palette.inkMuted)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                // Proportional figures, not monospaced: these are hero numbers,
-                // and the web app's .figure-hero makes the same choice.
-                Text(value).font(.title3.weight(.medium)).foregroundStyle(Palette.ink)
-                if !unit.isEmpty {
-                    Text(unit).font(.caption2).foregroundStyle(Palette.inkMuted)
+    // MARK: Figures
+
+    /// Three rows: how far, how hard by heart rate, then speed and what power says.
+    private func figures(_ m: RideMetrics) -> [Figure] {
+        let moved = m.movingSeconds > 0
+        return [
+            Figure(label: "Distance", value: moved ? Format.distance(m.distanceMeters) : nil, unit: "km"),
+            moved
+                ? Figure(label: "Moving time", value: Format.duration(Int(m.movingSeconds)), sub: "elapsed \(Format.duration(Int(m.durationSeconds)))")
+                : Figure(label: "Time", value: Format.duration(Int(m.durationSeconds)), sub: "stationary"),
+            Figure(label: "Elevation", value: moved ? Format.whole(m.elevationGainMeters) : nil, unit: "m"),
+
+            Figure(
+                label: "Load",
+                value: m.load > 0 ? Format.whole(m.load) : nil,
+                sub: m.load > 0 ? Format.loadSource(m.loadSource, measuredPower: measured) : moved ? "not enough data" : "needs movement"
+            ),
+            Figure(
+                label: "Avg HR",
+                value: m.meanHeartRate.map(Format.whole), unit: "bpm",
+                sub: streams.heartRate == nil ? "no heart rate" : response.heartRate.map { "max \($0.max)" }
+            ),
+            Figure(
+                label: "Decoupling",
+                value: m.decoupling.map { Format.signed($0.percent, places: 1) }, unit: "%",
+                sub: m.decoupling.map { $0.percent < 5 ? "well coupled" : "aerobic drift" }
+                    ?? (streams.heartRate == nil ? "needs heart rate" : "needs power")
+            ),
+
+            Figure(
+                label: "Avg speed",
+                value: Format.speed(metres: m.distanceMeters, seconds: m.movingSeconds), unit: "km/h",
+                sub: moved ? "while moving" : nil
+            ),
+            Figure(
+                label: "Weighted",
+                value: hasPower ? Format.whole(m.weightedPower) : nil, unit: "W",
+                sub: hasPower ? (measured ? "measured" : "estimated") : "no power"
+            ),
+            Figure(
+                label: "Energy",
+                value: m.calories.flatMap { $0 > 0 ? Format.whole($0) : nil }, unit: "kcal",
+                sub: (m.calories ?? 0) > 0 ? (m.source == .device ? "from device" : "from work") : nil
+            ),
+        ]
+    }
+
+    // MARK: Map
+
+    private func map(_ channels: [Stream]) -> some View {
+        VStack(spacing: 8) {
+            RouteMap(
+                coordinates: streams.coordinates,
+                distance: streams.distance,
+                channel: channels.first { $0.label == mapColour },
+                cursor: cursor
+            )
+            .frame(height: 280)
+            .clipShape(.rect(cornerRadius: 8))
+            Picker("Colour the route by", selection: $mapColour) {
+                Text("Route").tag("Route")
+                ForEach(channels.filter { $0.short != nil }) { Text($0.short ?? "").tag($0.label) }
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding(8)
+        .cardBackground()
+    }
+
+    // MARK: Heart rate
+
+    @ViewBuilder private var heartZones: some View {
+        let lthr = settings?.lthr ?? 0
+        let max = settings?.maxHr ?? 0
+        Card(
+            title: "HR zones",
+            hint: lthr > 0 ? "LTHR \(lthr)" + (max > 0 ? " · max \(max)" : "") : nil
+        ) {
+            if let zones = response.zones?.heartRate, zones.contains(where: { $0.seconds > 0 }) {
+                ZoneBars(slices: zones)
+            } else {
+                Text(
+                    streams.heartRate == nil ? "No heart-rate data"
+                        : lthr > 0 && response.analysis?.movingSeconds == 0 ? "Zones count time on the move, and this bike never moved."
+                        : lthr > 0 ? "No heart rate while the bike was moving"
+                        : "Set your threshold heart rate on the website to see these."
+                )
+                .font(.footnote)
+                .foregroundStyle(Palette.textTertiary)
+            }
+        }
+    }
+
+    // MARK: Channels
+
+    private var channels: [Stream] {
+        var out = [
+            Stream(label: "Elevation", short: "Elev", unit: "m", colour: Palette.elevation, values: streams.altitude, height: 80, fill: true),
+        ]
+        if let speed = streams.speed {
+            out.append(Stream(label: "Speed", short: "Speed", unit: "km/h", colour: Palette.speed, values: speed.map { Double($0) * 3.6 }, decimals: 1))
+        }
+        if let beats = streams.heartRate {
+            let lthr = settings?.lthr ?? 0
+            out.append(Stream(
+                label: "Heart rate", short: "HR", unit: "bpm", colour: Palette.heartRate,
+                // A strap that lost contact writes zero.
+                values: beats.map { $0 > 0 ? Double($0) : .nan }, height: 110,
+                reference: lthr > 0 ? (Double(lthr), "LTHR \(lthr)") : nil
+            ))
+        }
+        if hasPower, let watts = streams.power {
+            out.append(Stream(label: measured ? "Power" : "Est. power", short: "Power", unit: "W", colour: Palette.power, values: watts.map(Double.init), fromZero: true))
+        }
+        if let cadence = streams.cadence {
+            out.append(Stream(label: "Cadence", unit: "rpm", colour: Palette.cadence, values: cadence.map(Double.init), height: 70))
+        }
+        // A bike that never moved has nothing to say about height.
+        return streams.distance.last == 0 ? out.filter { $0.label != "Elevation" } : out
+    }
+
+    // MARK: Power
+
+    @ViewBuilder private var power: some View {
+        if let zones = response.zones?.power {
+            Card(
+                title: "Power zones",
+                hint: (measured ? "" : "estimated · ") + "FTP \(settings?.ftp ?? 0) W",
+                note: measured ? nil : "The top three depend on efforts too short for the estimate to resolve. Read the shape, and take heart rate as the measurement."
+            ) {
+                ZoneBars(slices: zones)
+            }
+        }
+        if let estimate = response.estimate, let metrics = response.analysis {
+            Card(title: measured ? "Power" : "Power estimate") {
+                if measured {
+                    Text("Measured by a power meter.").font(.footnote).foregroundStyle(Palette.textSecondary)
+                } else {
+                    ConfidenceNote(estimate: estimate)
+                }
+                VStack(spacing: 7) {
+                    if metrics.loadSource == .heartRate, let load = metrics.powerLoad {
+                        FigureRow("Load by power", Format.whole(load))
+                    }
+                    FigureRow("Intensity", String(format: "%.2f", metrics.intensity))
+                    FigureRow("Mean power, moving", "\(Format.whole(metrics.meanPower)) W")
+                    FigureRow("Work", "\(Format.whole(metrics.kilojoules)) kJ")
+                    if let efficiency = metrics.efficiency {
+                        FigureRow("Efficiency", String(format: "%.2f W/bpm", efficiency))
+                    }
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(Palette.surface1)
     }
 }
 
-private struct ConfidenceNote: View {
-    let estimate: StreamsResponse.Estimate
-    let sampled: Int
-    let full: Int
-    let energySource: CalorieSource?
+private struct PeakHeartRates: View {
+    let peaks: [StreamsResponse.HeartRate.Peak]
+    @ScaledMetric(relativeTo: .subheadline) private var column = 42
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(Palette.confidence(estimate.confidence.level))
-                    .frame(width: 7, height: 7)
-                Text(estimate.confidence.level.capitalized + " confidence")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Palette.ink)
-                Text(estimate.source == .estimated ? "· estimated, not measured" : "· measured")
-                    .font(.caption)
-                    .foregroundStyle(Palette.inkMuted)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: column), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 10) {
+            ForEach(peaks) { peak in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(Format.window(peak.seconds)).font(.caption2).foregroundStyle(Palette.textTertiary)
+                    Text("\(peak.bpm)").font(.subheadline.monospaced()).foregroundStyle(Palette.textPrimary)
+                }
+                .accessibilityElement(children: .combine)
             }
-            Text(estimate.confidence.summary)
-                .font(.caption2)
-                .foregroundStyle(Palette.inkSecondary)
+        }
+    }
+}
 
+/// Honesty about the power estimate. The colour never says it alone.
+private struct ConfidenceNote: View {
+    let estimate: StreamsResponse.Estimate
+
+    private var presentation: (glyph: String, title: String) {
+        switch estimate.confidence.level {
+        case "high": ("●", "High confidence")
+        case "moderate": ("◐", "Moderate confidence")
+        case "low": ("◑", "Low confidence")
+        default: ("○", "Not trustworthy")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(presentation.glyph)
+                    .foregroundStyle(Palette.confidence(estimate.confidence.level))
+                    .accessibilityHidden(true)
+                Text(presentation.title).fontWeight(.medium).foregroundStyle(Palette.textPrimary)
+            }
+            .font(.footnote)
+            Text("\(estimate.confidence.summary) Expect roughly ±30–40 W even in good conditions; wind and drafting cannot be recovered from a GPS trace.")
+                .font(.caption)
+                .foregroundStyle(Palette.textSecondary)
             if estimate.settingsSource == .default || !estimate.settings.configured {
                 // The single most important caveat in the app. Without the
                 // rider's own mass this is a confident number about a stranger.
-                Text("These watts are modelled against a default \(Int(estimate.settings.riderKg)) kg rider — set your weight and threshold on the website to make them yours.")
-                    .font(.caption2)
-                    .foregroundStyle(Palette.statusWarning)
-            }
-
-            if energySource == .estimated {
-                // Worth saying which: a device figure and a work-derived one
-                // differ by a factor of two on the same ride, because one models
-                // metabolic cost and the other only counts work at the pedals.
-                Text("Energy is derived from the work done, because this file didn't record calories. Rides from a head unit with a heart-rate strap carry the device's own figure, which is higher and measures more than pedalling.")
-                    .font(.caption2)
-                    .foregroundStyle(Palette.inkMuted)
-            }
-
-            if sampled < full {
-                Text("Charts drawn from \(sampled) of \(full) samples; every figure above is computed from all of them.")
-                    .font(.caption2)
-                    .foregroundStyle(Palette.inkMuted)
+                Text("Modelled for a default \(Int(estimate.settings.riderKg)) kg rider. Set your weight and threshold on the website to make these watts yours.")
+                    .font(.caption)
+                    .foregroundStyle(Palette.warning)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(Palette.surface1, in: .rect(cornerRadius: 14))
     }
 }

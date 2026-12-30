@@ -1,15 +1,23 @@
 import SwiftUI
+import WidgetKit
 import RydaKit
 
 @main
 struct RydaApp: App {
     @State private var session = SessionStore()
 
+    init() {
+        #if DEBUG && targetEnvironment(simulator)
+        Demo.shareWithWidget()
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(session)
-                .tint(Palette.brand)
+                .tint(Palette.accent)
         }
     }
 }
@@ -23,14 +31,14 @@ struct RootView: View {
         Group {
             switch session.state {
             case .unknown:
-                ProgressView().tint(Palette.inkMuted)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             case .signedOut:
                 SignInScreen()
             case .signedIn:
                 MainTabs(deepLinkedRide: $deepLinkedRide)
             }
         }
-        .background(Palette.surface0)
+        .background(Palette.page)
         .task {
             await session.restore()
             #if DEBUG
@@ -76,11 +84,11 @@ struct MainTabs: View {
             Tab("Rides", systemImage: "bicycle", value: 0) {
                 RideListScreen(deepLinkedRide: $deepLinkedRide)
             }
-            Tab("Trend", systemImage: "chart.xyaxis.line", value: 1) {
-                TrendScreen()
+            Tab("Fitness", systemImage: "chart.xyaxis.line", value: 1) {
+                FitnessScreen()
             }
-            Tab("Account", systemImage: "person.crop.circle", value: 2) {
-                AccountScreen()
+            Tab("Settings", systemImage: "gearshape", value: 2) {
+                SettingsScreen()
             }
         }
     }

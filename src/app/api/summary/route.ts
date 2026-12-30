@@ -37,6 +37,8 @@ export async function GET(request: Request) {
       startedAt: schema.rides.startedAt,
       load: schema.rides.load,
       loadSource: schema.rides.loadSource,
+      hasMeasuredPower: schema.rides.hasMeasuredPower,
+      meanHeartRate: schema.rides.meanHeartRate,
       distanceMeters: schema.rides.distanceMeters,
       movingSeconds: schema.rides.movingSeconds,
       weightedPower: schema.rides.weightedPower,
@@ -97,6 +99,9 @@ export async function GET(request: Request) {
       weightedPower: Math.round(latest.weightedPower),
       load: round(latest.load),
       loadSource: latest.loadSource,
+      // Tells a load from a power meter apart from one off the power estimate.
+      hasMeasuredPower: latest.hasMeasuredPower,
+      meanHeartRate: latest.meanHeartRate === null ? null : Math.round(latest.meanHeartRate),
       calories: Math.round(
         energyFor(latest.reportedCalories, latest.meanPower, latest.movingSeconds).calories,
       ),

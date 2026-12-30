@@ -1,7 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { filterHeartRate } from "@/lib/analysis/heart";
+import { filterHeartRate, peakMean } from "@/lib/analysis/heart";
+import { PEAK_HR_WINDOWS } from "@/lib/analysis/details";
 import { analyseRide, type RideAnalysis } from "@/lib/analysis/analyse";
 import { energyFor } from "@/lib/analysis/metrics";
 import {
@@ -25,7 +26,7 @@ import { decimationIndices, gather } from "@/lib/sync/decimate";
  *
  * So the analysis is opt-in rather than always-on:
  *
- *   ?include=power        estimated watts, metrics, zones, confidence
+ *   ?include=power        estimated watts, metrics, zones, heart rate, confidence
  *   ?maxSamples=2000      decimate the channels a chart will draw
  *
  * Making it unconditional would charge every sync for a computation it discards.
@@ -77,13 +78,9 @@ export async function GET(request: Request, context: RouteContext<"/api/rides/[i
     const { watts, confidence, metrics } = analyseRide(streams, meta, settings);
 
     const movingWatts = movingOnly(watts, streams.distance, streams.time, streams.paused);
-    const movingHr = streams.heartrate
-      ? movingOnly(
-          filterHeartRate(streams.heartrate, streams.paused),
-          streams.distance,
-          streams.time,
-          streams.paused,
-        )
+    const beats = streams.heartrate ? filterHeartRate(streams.heartrate, streams.paused) : null;
+    const movingHr = beats
+      ? movingOnly(beats, streams.distance, streams.time, streams.paused)
       : null;
 
     analysis = {
@@ -99,6 +96,7 @@ export async function GET(request: Request, context: RouteContext<"/api/rides/[i
             ? zoneBreakdown(movingHr, settings.lthr, HEART_RATE_ZONES, "bpm")
             : null,
       },
+      heartRate: beats ? heartRateOf(beats) : null,
     };
   }
 
@@ -160,6 +158,7 @@ export async function GET(request: Request, context: RouteContext<"/api/rides/[i
             ),
           },
           zones: analysis.zones,
+          heartRate: analysis.heartRate,
           ride: ride ? summaryOf(ride) : null,
         }
       : {}),
@@ -176,6 +175,23 @@ interface AnalysisBlock {
     power: ReturnType<typeof zoneBreakdown>;
     heartRate: ReturnType<typeof zoneBreakdown> | null;
   };
+  heartRate: ReturnType<typeof heartRateOf>;
+}
+
+/**
+ * The highest heart rate, and the highest held for each window the ride is long
+ * enough for. From the full series: a mean over decimated samples is not one.
+ * Null when no sample was believable.
+ */
+function heartRateOf(beats: Float32Array) {
+  const max = beats.reduce((m, v) => (v > m ? v : m), 0);
+  if (max === 0) return null;
+  const peaks: { seconds: number; bpm: number }[] = [];
+  for (const seconds of PEAK_HR_WINDOWS) {
+    const bpm = peakMean(beats, seconds);
+    if (bpm !== null) peaks.push({ seconds, bpm: Math.round(bpm) });
+  }
+  return { max: Math.round(max), peaks };
 }
 
 /** The summary block, so opening a ride from a deep link needs no second call. */

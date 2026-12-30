@@ -68,6 +68,19 @@ targets:
         CODE_SIGN_ENTITLEMENTS: RydaWidget/RydaWidget.entitlements
         SKIP_INSTALL: YES
 
+  # Walks the app over made-up rides and photographs every screen. `make screens`.
+  RydaScreens:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: RydaScreens
+    dependencies:
+      - target: Ryda
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fadi.ryda.screens
+        GENERATE_INFOPLIST_FILE: YES
+
 schemes:
   Ryda:
     build:
@@ -80,3 +93,12 @@ schemes:
       config: Debug
     archive:
       config: Release
+  RydaScreens:
+    build:
+      targets:
+        Ryda: [test]
+        RydaScreens: [test]
+    test:
+      config: Debug
+      targets:
+        - RydaScreens

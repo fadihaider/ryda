@@ -17,6 +17,27 @@ public enum APIError: Error, Sendable, Equatable {
     case decoding(summary: String)
 }
 
+extension APIError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .unauthorized:
+            "You've been signed out."
+        case .notFound:
+            "It isn't on the server any more."
+        case .server(let status, let message):
+            message ?? "The server answered with an error (\(status))."
+        case .transport(let message):
+            message
+        case .notJSON(let status, _):
+            // Worth naming rather than hiding: this is what an access wall looks
+            // like, and it is not a credentials problem.
+            "The server answered \(status) with something that wasn't JSON."
+        case .decoding(let summary):
+            "The server's answer didn't match what this app expects: \(summary). The app is probably older than the website."
+        }
+    }
+}
+
 extension DecodingError {
     /// One line naming the field and what was wrong with it.
     var shortSummary: String {
@@ -66,7 +87,9 @@ public actor RydaAPI {
             self.session = session
         } else {
             let config = URLSessionConfiguration.default
-            config.waitsForConnectivity = true
+            // Off, so that no signal is an error at once. Waiting has no useful
+            // limit, and the app would sit on a spinner for the whole tunnel.
+            config.waitsForConnectivity = false
             config.timeoutIntervalForRequest = 30
             // The defaults are far too small for 150 KB stream responses, which
             // would make the ETag on those responses buy nothing.
@@ -95,12 +118,6 @@ public actor RydaAPI {
     public func signIn(email: String, password: String) async throws -> AuthUser {
         try await authenticate(path: "/api/auth/sign-in/email", body: [
             "email": email, "password": password,
-        ])
-    }
-
-    public func signUp(email: String, password: String, name: String) async throws -> AuthUser {
-        try await authenticate(path: "/api/auth/sign-up/email", body: [
-            "email": email, "password": password, "name": name,
         ])
     }
 
@@ -220,6 +237,9 @@ public actor RydaAPI {
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            // The screen went away. Not a failure, and not one to show.
+            throw CancellationError()
         } catch {
             throw APIError.transport(error.localizedDescription)
         }

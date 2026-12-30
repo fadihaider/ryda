@@ -18,6 +18,7 @@
     "db:generate": "node --env-file-if-exists=.env.local node_modules/.bin/drizzle-kit generate",
     "db:migrate": "node --env-file=.env.local node_modules/.bin/drizzle-kit migrate",
     "db:push": "node --env-file=.env.local node_modules/.bin/drizzle-kit push",
+    "ios:demo": "WRITE_IOS_DEMO=1 vitest run src/app/api/phone.test.ts",
     "audit:power": "tsx --tsconfig tsconfig.json scripts/audit-power.ts"
   },
   "dependencies": {

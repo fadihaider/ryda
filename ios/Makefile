@@ -1,7 +1,11 @@
 DEVICE ?= Ryda Test
 BUNDLE  = com.fadi.ryda
 
-.PHONY: help bootstrap generate test build run device devices shot clean
+# `make screens` has a simulator of its own: it signs out and adds widgets.
+SCREENS_DEVICE = Ryda Demo
+SHOTS         ?= $(CURDIR)/build/screens
+
+.PHONY: help bootstrap generate test build run device devices shot screens clean
 
 help:
 	@echo "make bootstrap   install xcodegen + the iOS simulator runtime"
@@ -12,6 +16,7 @@ help:
 	@echo "make device      build and install on a connected iPhone"
 	@echo "make devices     list devices this Mac can see"
 	@echo "make shot        screenshot the booted simulator"
+	@echo "make screens     photograph every screen over made-up rides, light and dark"
 	@echo ""
 	@echo "DEVICE=\"iPhone 17\" make run   to target a different simulator"
 
@@ -70,6 +75,26 @@ devices:
 
 shot:
 	xcrun simctl io booted screenshot shot.png && echo "wrote ios/shot.png"
+
+SCREENS_BUILD = xcodebuild -project Ryda.xcodeproj -scheme RydaScreens \
+	  -destination 'platform=iOS Simulator,name=$(SCREENS_DEVICE)' \
+	  -derivedDataPath build -parallel-testing-enabled NO
+
+# Runs without a Simulator window. TEST_RUNNER_ is how xcodebuild hands an
+# environment variable to the tests.
+screens: generate
+	xcrun simctl list devices | grep -q "$(SCREENS_DEVICE) (" || \
+	  xcrun simctl create "$(SCREENS_DEVICE)" "iPhone 17"
+	mkdir -p "$(SHOTS)"
+	$(SCREENS_BUILD) build-for-testing
+	xcrun simctl bootstatus "$(SCREENS_DEVICE)" -b
+	for theme in light dark; do \
+	  xcrun simctl ui "$(SCREENS_DEVICE)" appearance $$theme; \
+	  TEST_RUNNER_RYDA_THEME=$$theme TEST_RUNNER_RYDA_DEMO="$(CURDIR)/Demo" \
+	  TEST_RUNNER_RYDA_SHOTS="$(SHOTS)" $(SCREENS_BUILD) test-without-building || failed=1; \
+	done; \
+	xcrun simctl shutdown "$(SCREENS_DEVICE)"; \
+	echo "wrote $(SHOTS)"; test -z "$$failed"
 
 clean:
 	rm -rf build build-device Ryda.xcodeproj

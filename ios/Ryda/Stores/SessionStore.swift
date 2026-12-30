@@ -46,9 +46,7 @@ final class SessionStore {
             return
         }
         do {
-            let response = try await api.riderSettings()
-            settings = response.settings
-            settingsSource = response.source
+            try await loadSettings()
             state = .signedIn(email: "")
         } catch APIError.unauthorized {
             state = .signedOut
@@ -63,14 +61,8 @@ final class SessionStore {
 
     func signIn(email: String, password: String) async throws {
         let user = try await api.signIn(email: email, password: password)
-        await loadSettings()
-        state = .signedIn(email: user.email)
-        await refreshWidgets()
-    }
-
-    func signUp(email: String, password: String, name: String) async throws {
-        let user = try await api.signUp(email: email, password: password, name: name)
-        await loadSettings()
+        // Signed in either way; the settings screen says so if this failed.
+        try? await loadSettings()
         state = .signedIn(email: user.email)
         await refreshWidgets()
     }
@@ -99,8 +91,8 @@ final class SessionStore {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    private func loadSettings() async {
-        guard let response = try? await api.riderSettings() else { return }
+    func loadSettings() async throws {
+        let response = try await api.riderSettings()
         settings = response.settings
         settingsSource = response.source
     }

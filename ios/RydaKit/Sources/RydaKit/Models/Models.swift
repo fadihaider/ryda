@@ -21,7 +21,9 @@ public struct RideSummary: Codable, Sendable, Identifiable, Hashable {
     public let elevationGainMeters: Double
     public let meanPower: Double
     public let weightedPower: Double
+    /// From heart rate where the ride has it, otherwise from power.
     public let load: Double
+    public let loadSource: LoadSource?
     public let meanHeartRate: Double?
     public let decouplingPercent: Double?
     public let confidence: String
@@ -34,6 +36,12 @@ public struct RideSummary: Codable, Sendable, Identifiable, Hashable {
     /// derived one is consistently the smaller.
     public let calories: Double?
     public let source: CalorieSource?
+}
+
+/// What a load was worked out from.
+public enum LoadSource: String, Codable, Sendable {
+    case heartRate = "heart-rate"
+    case power
 }
 
 public enum CalorieSource: String, Codable, Sendable {
@@ -58,6 +66,31 @@ public struct StreamsResponse: Codable, Sendable {
     public let estimate: Estimate?
     public let analysis: RideMetrics?
     public let zones: Zones?
+    /// Absent without a heart-rate channel.
+    public let heartRate: HeartRate?
+    public let ride: Header?
+
+    /// What the ride is, so opening one from a link needs no second request.
+    public struct Header: Codable, Sendable {
+        public let name: String
+        public let startedAt: Date
+        public let localDate: String
+        public let sport: String
+    }
+
+    /// Worked out from every sample, unlike anything read off the channels here,
+    /// which are thinned out for drawing.
+    public struct HeartRate: Codable, Sendable {
+        public let max: Int
+        public let peaks: [Peak]
+
+        /// The highest mean held for this long.
+        public struct Peak: Codable, Sendable, Identifiable {
+            public let seconds: Int
+            public let bpm: Int
+            public var id: Int { seconds }
+        }
+    }
 
     public struct Estimate: Codable, Sendable {
         public let channel: String
@@ -100,6 +133,9 @@ public struct RideMetrics: Codable, Sendable {
     public let weightedPower: Double
     public let intensity: Double
     public let load: Double
+    public let loadSource: LoadSource?
+    /// What the load would be going by power, whichever one it is going by.
+    public let powerLoad: Double?
     public let variability: Double
     public let kilojoules: Double
     /// Computed server-side from `kilojoules` and a stated gross efficiency,
@@ -108,6 +144,12 @@ public struct RideMetrics: Codable, Sendable {
     public let source: CalorieSource?
     public let meanHeartRate: Double?
     public let efficiency: Double?
+    public let decoupling: Decoupling?
+
+    public struct Decoupling: Codable, Sendable {
+        /// How far power per heartbeat fell from the first half to the second.
+        public let percent: Double
+    }
 }
 
 // MARK: - Rider settings
@@ -126,6 +168,9 @@ public struct RiderSettings: Codable, Sendable, Equatable {
     /// Zero means unset, and heart-rate zones stay hidden rather than being
     /// anchored on a guess.
     public let lthr: Int
+    /// Zero means unset here too.
+    public let maxHr: Int?
+    public let restingHr: Int?
     /// False until the rider entered their own numbers. A client that cannot
     /// tell a real 75 kg from a defaulted one prints confident nonsense.
     public let configured: Bool
@@ -193,6 +238,10 @@ public struct Summary: Codable, Sendable {
         public let elevationGainMeters: Int
         public let weightedPower: Int
         public let load: Double
+        /// These three are optional because a cached summary may predate them.
+        public let loadSource: LoadSource?
+        public let hasMeasuredPower: Bool?
+        public let meanHeartRate: Double?
         public let calories: Double?
 
         /// Spelled out because the synthesised memberwise initialiser is
@@ -206,6 +255,9 @@ public struct Summary: Codable, Sendable {
             elevationGainMeters: Int,
             weightedPower: Int,
             load: Double,
+            loadSource: LoadSource? = nil,
+            hasMeasuredPower: Bool? = nil,
+            meanHeartRate: Double? = nil,
             calories: Double? = nil
         ) {
             self.id = id
@@ -216,6 +268,9 @@ public struct Summary: Codable, Sendable {
             self.elevationGainMeters = elevationGainMeters
             self.weightedPower = weightedPower
             self.load = load
+            self.loadSource = loadSource
+            self.hasMeasuredPower = hasMeasuredPower
+            self.meanHeartRate = meanHeartRate
             self.calories = calories
         }
     }

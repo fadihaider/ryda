@@ -4,6 +4,8 @@ A SwiftUI app and a WidgetKit extension against the same API the website uses.
 Read-only over the network: rides are imported and analysed on the web app, and
 this reads what the server computed.
 
+Accounts are made on the website; the app only signs in to one.
+
 Nothing here re-implements the power model. Watts, metrics and zones all arrive
 already computed from `/api/rides/:id/streams?include=power`, because two
 implementations of that physics would disagree within a month — see the note at
@@ -16,7 +18,13 @@ the top of `src/app/api/summary/route.ts`.
 | `RydaKit/` | Swift package: API client, models, stream decoding, keychain, palette. Builds and tests on macOS in about a second, with no simulator. Nothing in it may import UIKit, MapKit or WidgetKit. |
 | `Ryda/` | the app |
 | `RydaWidget/` | the widget extension |
+| `Demo/` | made-up rides, and the API's answers about them |
+| `RydaScreens/` | UI tests that photograph every screen over those rides |
 | `project.yml` | the project. `Ryda.xcodeproj` is generated from it and gitignored. |
+
+The look is the web app's. Its colours are the variables in
+`src/app/globals.css`, repeated in `RydaKit/Sources/RydaKit/Design/Tokens.swift`,
+and a RydaKit test fails when the two differ.
 
 ## Simulator
 
@@ -97,11 +105,43 @@ curl -s -X POST https://ryda-nine.vercel.app/api/auth/sign-in/email \
   -d '{"email":"...","password":"..."}' | jq -r .token
 ```
 
+## Made-up rides
+
+`-RydaDemo` answers every request from a folder of files instead of the network,
+for the app and the widget, so any screen can be looked at without an account:
+
+```bash
+xcrun simctl launch booted com.fadi.ryda -RydaDemo "$PWD/Demo/full" -RydaDebugTab 1
+```
+
+| folder | |
+|---|---|
+| `full` | rides with heart rate, without it, without power, and with a power meter |
+| `unset` | the same rides before the rider has set their numbers |
+| `empty` | an account with no rides |
+| `no-heart` | the last ride has no heart rate |
+| `offline`, `signed-out` | no folder needed; these two names stand for the state |
+
+The files are what the real routes answer about the rides in
+`Demo/made-up-rides.ts`. Write them again after changing a route:
+
+```bash
+npm run ios:demo    # from the root of the repository
+```
+
+`make screens` walks through all of it in light and dark, on a simulator of its
+own with no window, and leaves the pictures in `build/screens` (or `SHOTS=…`). It
+also puts the real widgets on a home screen, runs Apple's accessibility checks,
+and tests that a swipe over a chart still scrolls the page.
+
+The demo code is compiled only into debug builds for the simulator, so it is in
+no build that reaches a phone.
+
 ## Debug affordances
 
 `simctl` cannot tap a screen and the system puts a confirmation in front of deep
 links, so driving the app for screenshots needs a way in that is not a gesture.
-All three are inside `#if DEBUG` and cannot be reached from a Release build.
+These are inside `#if DEBUG` and cannot be reached from a Release build.
 
 ```bash
 xcrun simctl launch booted com.fadi.ryda \

@@ -34,7 +34,10 @@ public enum RydaEnvironment {
     }
 
     public static func api() -> RydaAPI {
-        RydaAPI(baseURL: baseURL, tokens: tokenStore())
+        #if DEBUG && targetEnvironment(simulator)
+        if let folder = Demo.folder { return Demo.api(folder) }
+        #endif
+        return RydaAPI(baseURL: baseURL, tokens: tokenStore())
     }
 
     private static func value(_ key: String) -> String? {

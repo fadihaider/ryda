@@ -550,7 +550,7 @@ function scoreConfidence(
   }
 
   const level = levelFor(flags);
-  return { level, flags, summary: summarise(level, flags) };
+  return { level, flags, summary: summarise(level, flags, streams.heartrate !== undefined) };
 }
 
 function levelFor(flags: ConfidenceFlag[]): ConfidenceLevel {
@@ -578,9 +578,11 @@ const FLAG_TEXT: Record<ConfidenceFlag, string> = {
   "sparse-sampling": "the device recorded too infrequently to model acceleration",
 };
 
-function summarise(level: ConfidenceLevel, flags: ConfidenceFlag[]): string {
+function summarise(level: ConfidenceLevel, flags: ConfidenceFlag[], hasHeartRate: boolean): string {
   if (level === "high") {
-    return "Barometric elevation, a clean speed trace and heart rate that tracks the estimate — this is as good as it gets without a power meter.";
+    return hasHeartRate
+      ? "Barometric elevation, a clean speed trace and heart rate that tracks the estimate — this is as good as it gets without a power meter."
+      : "Barometric elevation and a clean speed trace, but no heart rate to check the estimate against.";
   }
   const reasons = flags.map((f) => FLAG_TEXT[f]);
   const joined =

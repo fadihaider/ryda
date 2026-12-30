@@ -372,7 +372,7 @@ and the phone together. Sign-in returns the bearer token.
 | `POST /api/rides/recompute` | derive every ride's figures again |
 | `GET, PUT /api/rider-settings` | the rider's numbers; a PUT merges over what is saved |
 | `DELETE /api/rides?id=` | 404s if it isn't yours |
-| `GET /api/rides/:id/streams` | base64 sample channels |
+| `GET /api/rides/:id/streams` | base64 sample channels; `?include=power` adds the estimate, zones, metrics and peak heart rates |
 | `GET /api/summary` | fitness, fatigue, form, ramp rate, last ride |
 | `GET /api/segments` | Strava segments ridden, most ridden first |
 | `GET /api/segments/:id` | one segment, with every effort on it |
